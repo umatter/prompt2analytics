@@ -477,6 +477,8 @@ pub static PARAM_RULES: &[ParamRule] = {
         ),
         p("multivariate_mahalanobis", "center", ArrayLen(ListLength)),
         p("multivariate_mahalanobis", "center[]", Exempt(ARRAY_VALUE)),
+        p("munge_filter", "values", ArrayLen(ArrayLength)),
+        p("munge_filter", "values[]", Max(StringBytes)),
         p("munge_bin", "bins", ArrayLen(Bins)),
         p("munge_bin", "labels", ArrayLen(Bins)),
         p("munge_bin", "labels[]", Max(StringBytes)),

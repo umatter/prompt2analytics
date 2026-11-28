@@ -112,7 +112,45 @@ impl FilterOp {
 /// ```
 pub fn filter(dataset: &Dataset, column: &str, op: &str, value: &str) -> MungeResult<Dataset> {
     let df = dataset.df();
+    let mask = filter_mask(df, column, FilterOp::from_str(op)?, value)?;
+    Ok(Dataset::new(df.filter(&mask)?))
+}
 
+/// Keep the rows whose `column` value is one of `values` (R's `x %in% values`), or, with
+/// `negate`, the rows whose value is none of them (`!(x %in% values)`). Each value is parsed by
+/// the column's type as [`filter`]'s `eq` parses it. A missing cell is in no list: `in` drops
+/// it and `not_in` keeps it, as in R.
+pub fn filter_in(
+    dataset: &Dataset,
+    column: &str,
+    values: &[&str],
+    negate: bool,
+) -> MungeResult<Dataset> {
+    let df = dataset.df();
+    if values.is_empty() {
+        return Err(MungeError::InvalidValue {
+            column: column.to_string(),
+            value: String::new(),
+            reason: "the list of values is empty".to_string(),
+        });
+    }
+    let mut listed = BooleanChunked::full(PlSmallStr::from_static("in"), false, df.height());
+    for value in values {
+        let mask = filter_mask(df, column, FilterOp::Eq, value)?.fill_null_with_values(false)?;
+        listed = &listed | &mask;
+    }
+    let mask = if negate { !&listed } else { listed };
+    Ok(Dataset::new(df.filter(&mask)?))
+}
+
+/// The row mask of `column op value` (a missing cell gives a missing entry, which
+/// `DataFrame::filter` drops).
+fn filter_mask(
+    df: &DataFrame,
+    column: &str,
+    op: FilterOp,
+    value: &str,
+) -> MungeResult<BooleanChunked> {
     // Check column exists
     if df.column(column).is_err() {
         return Err(MungeError::ColumnNotFound(column.to_string()));
@@ -120,7 +158,6 @@ pub fn filter(dataset: &Dataset, column: &str, op: &str, value: &str) -> MungeRe
 
     let col_series = df.column(column)?;
     let dtype = col_series.dtype();
-    let op = FilterOp::from_str(op)?;
 
     // String-only operators require string columns
     if op.is_string_only() && !matches!(dtype, DataType::String) {
@@ -193,9 +230,7 @@ pub fn filter(dataset: &Dataset, column: &str, op: &str, value: &str) -> MungeRe
             });
         }
     };
-
-    let filtered_df = df.filter(&mask)?;
-    Ok(Dataset::new(filtered_df))
+    Ok(mask)
 }
 
 /// A string operator on a numeric column (guarded before the comparison).
@@ -776,6 +811,38 @@ mod tests {
         assert!(sample_rows(57, 58, false, 1).is_err());
         assert!(sample(&ds, Some(58), None, false, Some(1)).is_err());
         assert_eq!(sample_rows(0, 5, true, 1).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn filter_in_keeps_the_rows_whose_value_is_listed() {
+        let df = df! {
+            "id" => [1, 2, 3, 4, 5, 6],
+            "comment" => [Some("ok"), Some("slow"), None, Some("good service, thanks"), Some("ok"), Some("fine")],
+            "n" => [1i64, 2, 3, 4, 5, 6],
+        }
+        .unwrap();
+        let ds = Dataset::new(df);
+        let ids = |d: &Dataset| -> Vec<i32> {
+            d.df()
+                .column("id")
+                .unwrap()
+                .i32()
+                .unwrap()
+                .into_no_null_iter()
+                .collect() // na-ok: test fixture without nulls
+        };
+        // A listed value may hold a comma; a missing cell is in no list (R's `%in%`).
+        let kept = filter_in(&ds, "comment", &["ok", "good service, thanks"], false).unwrap();
+        assert_eq!(ids(&kept), vec![1, 4, 5]);
+        // not_in keeps the missing cell, as `!(x %in% v)` does.
+        let kept = filter_in(&ds, "comment", &["ok", "slow", "fine"], true).unwrap();
+        assert_eq!(ids(&kept), vec![3, 4]);
+        // Numbers parse by the column's type; a fraction matches no integer.
+        let kept = filter_in(&ds, "n", &["2", "5", "6.5"], false).unwrap();
+        assert_eq!(ids(&kept), vec![2, 5]);
+        assert!(filter_in(&ds, "n", &["two"], false).is_err());
+        assert!(filter_in(&ds, "comment", &[], false).is_err());
+        assert!(filter_in(&ds, "nope", &["ok"], false).is_err());
     }
 
     #[test]

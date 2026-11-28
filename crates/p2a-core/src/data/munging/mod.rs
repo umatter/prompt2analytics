@@ -124,8 +124,8 @@ pub use error::{MungeError, MungeResult};
 
 // Re-export transform operations
 pub use transform::{
-    ArithOp, FilterOp, MutateExpr, drop_columns, filter, filter_and, fresh_seed, head, mutate,
-    rename, sample, sample_rows, select, slice, sort, tail, take_rows,
+    ArithOp, FilterOp, MutateExpr, drop_columns, filter, filter_and, filter_in, fresh_seed, head,
+    mutate, rename, sample, sample_rows, select, slice, sort, tail, take_rows,
 };
 
 // Re-export clean operations
