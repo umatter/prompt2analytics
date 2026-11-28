@@ -433,7 +433,7 @@ mod tests {
             );
         }
         // categories without optional tools: fixed counts (before: Spatial 5, MachineLearning 7)
-        for (c, n) in [("Survival", 5), ("Spatial", 10), ("MachineLearning", 17)] {
+        for (c, n) in [("Survival", 5), ("Spatial", 10), ("MachineLearning", 18)] {
             assert!(t.contains(&format!("**{c}** ({n} tools)")), "{c}");
         }
         assert!(t.contains(&format!("Total: {} tools", registry().len())));

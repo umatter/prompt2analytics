@@ -1,6 +1,6 @@
 # MCP Tool Usage Examples
 
-Chat-shorthand examples for many of the server's 272 tools
+Chat-shorthand examples for many of the server's 273 tools
 ([docs/mcp/tools-reference.md](../mcp/tools-reference.md) lists all of them, with descriptions generated from the
 tool router). A line `/tool key:value ...` is what you type in the web app's chat box: typing `/` autocompletes a
 tool name, and the message, with the tool and its arguments, goes to the model, which calls the tool. Lists are
@@ -1437,6 +1437,19 @@ K-means clustering with k-means++ initialization.
 - Cluster assignments
 - Cluster centroids
 - Inertia (within-cluster sum of squares)
+
+### ml_cluster_validity
+Internal validity indices of a clustering: average silhouette width (overall and per cluster), Calinski-Harabasz, Davies-Bouldin and Dunn.
+
+```
+/ml_cluster_validity dataset:customers columns:income,spending cluster_column:cluster
+```
+
+**Parameters:**
+- `columns`: The feature columns the clustering used
+- `cluster_column`: Each row's cluster label, e.g. the `output_column` of `ml_kmeans`
+
+**Choosing k:** run `ml_kmeans` with `output_column` for each k and compare the indices (higher silhouette, Calinski-Harabasz and Dunn, lower Davies-Bouldin).
 
 ### ml_dbscan
 Density-based clustering.

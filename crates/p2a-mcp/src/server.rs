@@ -1050,6 +1050,7 @@ impl AnalyticsServer {
         // ===== Machine Learning =====
         dispatch!("ml_kmeans" => KMeansRequest => ml_kmeans);
         dispatch!("ml_dbscan" => DBSCANRequest => ml_dbscan);
+        dispatch!("ml_cluster_validity" => ClusterValidityRequest => ml_cluster_validity);
         dispatch!("ml_hierarchical" => HierarchicalRequest => ml_hierarchical);
         dispatch!("ml_cutree" => CutreeRequest => ml_cutree);
         dispatch!("ml_pca" => PCARequest => ml_pca);

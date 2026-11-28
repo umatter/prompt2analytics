@@ -1013,6 +1013,7 @@ pub static ROW_RULES: &[RowRule] = &[
     // covers the data. Both phases check the call's budget per query, so an overrun ends at the
     // deadline. Below 500 rows a condensed distance matrix is kept, which is small.
     row("ml_dbscan", RowClass::Quadratic),
+    row("ml_cluster_validity", RowClass::Dense),
     // Held to the quadratic cap, with its own reason. The penalty is stored as bands and each
     // solve is O(n): the fit sorts the data once and then runs at most about thirty banded fits
     // (the GCV search or the df search), each checking the call's budget, so neither memory nor
@@ -2815,7 +2816,7 @@ mod tests {
                 "{tool}.{path} needs a length rule"
             );
         }
-        assert_eq!(ROW_RULES.len(), 17);
+        assert_eq!(ROW_RULES.len(), 18);
     }
 
     #[test]
