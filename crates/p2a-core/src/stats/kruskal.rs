@@ -79,10 +79,13 @@ pub struct KruskalWallisResult {
 pub fn kruskal_test(groups: &[(String, Vec<f64>)]) -> EconResult<KruskalWallisResult> {
     // Need at least 2 groups
     if groups.len() < 2 {
-        return Err(EconError::InsufficientData {
-            required: 2,
-            provided: groups.len(),
-            context: "Kruskal-Wallis test requires at least 2 groups".to_string(),
+        return Err(EconError::InvalidSpecification {
+            message: format!(
+                "Kruskal-Wallis test needs at least 2 groups, got {}: the grouping variable has {} level(s) \
+                 in the rows used",
+                groups.len(),
+                groups.len()
+            ),
         });
     }
 
@@ -282,8 +285,9 @@ mod tests {
         // Should require at least 2 groups
         let groups = vec![("A".to_string(), vec![1.0, 2.0, 3.0])];
 
-        let result = kruskal_test(&groups);
-        assert!(result.is_err());
+        let err = kruskal_test(&groups).unwrap_err().to_string();
+        assert!(err.contains("at least 2 groups, got 1"), "{err}");
+        assert!(!err.contains("observations"), "{err}");
     }
 
     #[test]

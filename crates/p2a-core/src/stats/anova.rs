@@ -286,10 +286,11 @@ pub fn run_one_way_anova(
     let n_groups = groups.len();
 
     if n_groups < 2 {
-        return Err(EconError::InsufficientData {
-            required: 2,
-            provided: n_groups,
-            context: "ANOVA requires at least 2 groups".to_string(),
+        return Err(EconError::InvalidSpecification {
+            message: format!(
+                "ANOVA needs at least 2 groups, got {n_groups}: column '{factor}' has {n_groups} \
+                 level(s) in the rows used"
+            ),
         });
     }
 
@@ -1689,8 +1690,12 @@ mod tests {
         .unwrap();
         let dataset = Dataset::new(df);
 
-        let result = run_one_way_anova(&dataset, "yield", "group");
-        assert!(matches!(result, Err(EconError::InsufficientData { .. })));
+        let err = run_one_way_anova(&dataset, "yield", "group")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("at least 2 groups, got 1"), "{err}");
+        assert!(err.contains("'group'"), "{err}");
+        assert!(!err.contains("observations"), "{err}");
     }
 
     // ========================================================================

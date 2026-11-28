@@ -58,10 +58,8 @@ pub fn prop_trend_test(
     let k = x.len();
 
     if k < 2 {
-        return Err(EconError::InsufficientData {
-            required: 2,
-            provided: k,
-            context: "prop.trend.test requires at least 2 groups".to_string(),
+        return Err(EconError::InvalidSpecification {
+            message: format!("prop.trend.test needs at least 2 groups, got {k}"),
         });
     }
 
@@ -175,6 +173,13 @@ mod tests {
     /// 0 for a tail far below 1e-16.
     fn tail(n: usize) -> Tol {
         Tol::new(Tol::p_value(n).rel, 0.0)
+    }
+
+    #[test]
+    fn one_group_is_reported_as_a_group_count() {
+        let err = prop_trend_test(&[3], &[10], None).unwrap_err().to_string();
+        assert!(err.contains("at least 2 groups, got 1"), "{err}");
+        assert!(!err.contains("observations"), "{err}");
     }
 
     #[test]
