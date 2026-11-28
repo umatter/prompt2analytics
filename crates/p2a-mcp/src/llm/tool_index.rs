@@ -195,6 +195,53 @@ fn schema_type(prop: &serde_json::Value) -> String {
     }
 }
 
+/// Whether a JSON-schema property accepts an array (`"type": "array"`, a type list naming it, or
+/// an `anyOf`/`oneOf` branch that does).
+fn accepts_array(prop: &serde_json::Value) -> bool {
+    let typed = match prop.get("type") {
+        Some(serde_json::Value::String(t)) => t == "array",
+        Some(serde_json::Value::Array(ts)) => ts.iter().any(|t| t == "array"),
+        _ => false,
+    };
+    typed
+        || ["anyOf", "oneOf"].iter().any(|k| {
+            prop.get(*k)
+                .and_then(|b| b.as_array())
+                .is_some_and(|bs| bs.iter().any(accepts_array))
+        })
+}
+
+/// The arguments of a call reached through `p2a_run`, with each top-level parameter whose schema
+/// takes an array and whose value is text holding a JSON array (`"[18, 30, 45]"`) replaced by
+/// that array. The provider checks no schema for such a call, and models write arrays as text;
+/// any other value, and every parameter of an unknown tool, is left for the tool to judge.
+pub fn coerce_array_text(tool: &str, arguments: &mut serde_json::Value) {
+    let Some(props) = registry()
+        .iter()
+        .find(|t| t.name == tool)
+        .and_then(|t| t.input_schema.get("properties"))
+        .and_then(|p| p.as_object())
+    else {
+        return;
+    };
+    let Some(args) = arguments.as_object_mut() else {
+        return;
+    };
+    for (name, value) in args.iter_mut() {
+        let serde_json::Value::String(text) = value else {
+            continue;
+        };
+        if !props.get(name).is_some_and(accepts_array) {
+            continue;
+        }
+        if let Ok(parsed @ serde_json::Value::Array(_)) =
+            serde_json::from_str::<serde_json::Value>(text.trim())
+        {
+            *value = parsed;
+        }
+    }
+}
+
 /// The answer of a `p2a_help` call: with `tool`, the tool's description and one line per
 /// parameter; with `query` (and no `tool`), the best-matching callable tools as index lines.
 pub fn help(

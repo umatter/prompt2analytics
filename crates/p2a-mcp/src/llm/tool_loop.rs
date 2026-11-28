@@ -13,7 +13,7 @@ use async_trait::async_trait;
 
 use super::context::{json_str, push_tool_results_for_model, truncate_str};
 use super::provider::effective_max_tool_iterations;
-use super::tool_index::{P2A_HELP, P2A_RUN, help_field};
+use super::tool_index::{P2A_HELP, P2A_RUN, coerce_array_text, help_field};
 use super::{
     LlmError, Message, MessageRole, ProviderConfig, StreamChunk, ToolCall, ToolDefinition,
     ToolExecutor, ToolResult,
@@ -543,7 +543,18 @@ pub async fn run_tool_loop(
             .call(&for_provider(&conversation, tools), tools, stream)
             .await?;
         if tools.iter().any(|t| t.name == P2A_RUN) {
-            turn.tool_calls = turn.tool_calls.into_iter().map(unwrap_run).collect();
+            turn.tool_calls = turn
+                .tool_calls
+                .into_iter()
+                .map(|call| {
+                    let via_run = call.name == P2A_RUN;
+                    let mut call = unwrap_run(call);
+                    if via_run && call.name != P2A_RUN {
+                        coerce_array_text(&call.name, &mut call.arguments);
+                    }
+                    call
+                })
+                .collect();
         }
         if !turn.content.is_empty() {
             last_text.clone_from(&turn.content);
@@ -1076,6 +1087,37 @@ mod tests {
         let p = Scripted::new(vec![turn("", &[(P2A_RUN, nested)])]);
         let (_, calls) = run_offered(&p, &offered()).await;
         assert_eq!(calls, [("sar_model".to_string(), json!({"dataset": "d"}))]);
+    }
+
+    #[tokio::test]
+    async fn a_p2a_run_array_sent_as_text_reaches_the_tool_as_an_array() {
+        // munge_bin's `bins` and `labels` are arrays; `column` is a string and stays one.
+        let args = json!({"tool": "munge_bin", "args": {"dataset": "d", "column": "[1, 2]",
+            "bins": "[18, 30, 45]", "labels": " [\"young\", \"old\"] "}});
+        let p = Scripted::new(vec![turn("", &[(P2A_RUN, args)])]);
+        let (_, calls) = run_offered(&p, &offered()).await;
+        assert_eq!(
+            calls,
+            [(
+                "munge_bin".to_string(),
+                json!({"dataset": "d", "column": "[1, 2]", "bins": [18, 30, 45],
+                    "labels": ["young", "old"]})
+            )]
+        );
+        // Text that is not a JSON array is left for the tool to refuse.
+        let args = json!({"tool": "munge_bin", "args": {"dataset": "d", "column": "x",
+            "bins": "18, 30, 45"}});
+        let p = Scripted::new(vec![turn("", &[(P2A_RUN, args)])]);
+        let (_, calls) = run_offered(&p, &offered()).await;
+        assert_eq!(calls[0].1["bins"], json!("18, 30, 45"));
+    }
+
+    #[tokio::test]
+    async fn a_direct_call_keeps_its_arguments_as_sent() {
+        let args = json!({"dataset": "d", "column": "x", "bins": "[18, 30]"});
+        let p = Scripted::new(vec![turn("", &[("munge_bin", args.clone())])]);
+        let (_, calls) = run_offered(&p, &offered()).await;
+        assert_eq!(calls, [("munge_bin".to_string(), args)]);
     }
 
     #[test]
