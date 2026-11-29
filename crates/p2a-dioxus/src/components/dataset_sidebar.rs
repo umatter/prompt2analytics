@@ -191,14 +191,17 @@ pub fn DatasetSidebar() -> Element {
                                 "Reloaded: {res.succeeded.join(\", \")}"
                             }
                         }
+                        if res.succeeded.is_empty() && res.failed.is_empty() && res.skipped.is_empty() {
+                            div { class: "mb-1", "Nothing to reload: every listed dataset is loaded." }
+                        }
                         if !res.failed.is_empty() {
                             div { class: "mb-1 k-orange-text",
                                 "Failed: {res.failed.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(\", \")}"
                             }
                         }
                         if !res.skipped.is_empty() {
-                            div { class: "k-muted",
-                                {skipped_text(&res.skipped)}
+                            for line in skipped_lines(&res.skipped) {
+                                div { class: "k-muted mb-1", "{line}" }
                             }
                         }
                     }
@@ -301,12 +304,30 @@ fn is_coefficient_table(d: &DatasetMeta) -> bool {
 }
 
 /// "Skipped: name (reason), ...".
-fn skipped_text(skipped: &[crate::api::ReloadSkip]) -> String {
-    let items: Vec<String> = skipped
-        .iter()
-        .map(|s| format!("{} ({})", s.name, s.reason))
-        .collect();
-    format!("Skipped: {}", items.join(", "))
+/// The reload's skipped datasets, one line per reason in the order the
+/// reasons first appear; the two reasons the server gives most often are said
+/// with what the user can do.
+fn skipped_lines(skipped: &[crate::api::ReloadSkip]) -> Vec<String> {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for s in skipped {
+        match groups.iter_mut().find(|(reason, _)| *reason == s.reason) {
+            Some((_, names)) => names.push(&s.name),
+            None => groups.push((&s.reason, vec![&s.name])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(reason, names)| {
+            let (n, list) = (names.len(), names.join(", "));
+            if reason.starts_with("made in the session by a tool") {
+                format!("Made by a tool ({n}): {list}. Run those steps again to rebuild them.")
+            } else if reason == "no source path stored" {
+                format!("Uploaded or typed in ({n}): {list}. Add the files again.")
+            } else {
+                format!("Skipped ({reason}): {list}")
+            }
+        })
+        .collect()
 }
 
 /// Props for DatasetCard
@@ -466,6 +487,34 @@ fn DatasetCard(props: DatasetCardProps) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn skip(name: &str, reason: &str) -> crate::api::ReloadSkip {
+        crate::api::ReloadSkip {
+            name: name.into(),
+            reason: reason.into(),
+        }
+    }
+
+    #[test]
+    fn skipped_datasets_are_grouped_by_reason() {
+        let made = "made in the session by a tool, not loaded from a file; run that step again \
+                    to rebuild it";
+        let lines = skipped_lines(&[
+            skip("a_filtered", made),
+            skip("survey", "no source path stored"),
+            skip("b_binned", made),
+            skip("odd", "something else"),
+            skip("lung", "no source path stored"),
+        ]);
+        assert_eq!(
+            lines,
+            [
+                "Made by a tool (2): a_filtered, b_binned. Run those steps again to rebuild them.",
+                "Uploaded or typed in (2): survey, lung. Add the files again.",
+                "Skipped (something else): odd",
+            ]
+        );
+    }
 
     fn meta(source_path: Option<&str>, columns: &[&str]) -> DatasetMeta {
         DatasetMeta {

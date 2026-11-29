@@ -718,8 +718,8 @@ impl PersistentSessionManager {
     }
 
     /// The metadata step of a dataset reload: the live session (adopted if
-    /// necessary) and the stored datasets, split into those with a source
-    /// path and those without (skipped).
+    /// necessary) and the stored datasets it does not hold now, split into
+    /// those with a source path and those without (skipped).
     ///
     /// Loading is a separate step, [`load_reload_source`] and then
     /// [`insert_reloaded_dataset`] for each source, which the HTTP route runs
@@ -733,12 +733,16 @@ impl PersistentSessionManager {
     ) -> Result<ReloadPlan, PersistentSessionError> {
         let session = self.get_session(session_id).await?;
         let metas = self.db.get_datasets_for_session(session_id).await?;
+        // The datasets the session holds now need no reload, and reloading
+        // one would replace what the session holds with the file.
+        let held: std::collections::HashSet<String> =
+            session.datasets.read().await.keys().cloned().collect();
         let mut plan = ReloadPlan {
             session,
             sources: Vec::new(),
             skipped: Vec::new(),
         };
-        for meta in metas {
+        for meta in metas.into_iter().filter(|m| !held.contains(&m.name)) {
             let made_in_session = meta.made_in_session();
             match meta.source_path {
                 Some(source_path) => plan.sources.push(ReloadSource {
@@ -1880,6 +1884,46 @@ mod tests {
             std::os::unix::fs::symlink(&r, &link).unwrap();
             assert!(check_db_path_outside_data_root(&link.join("db"), &r).is_err());
         }
+    }
+
+    /// A reload leaves out the datasets the session holds now: they are
+    /// neither loaded again nor reported as skipped.
+    #[tokio::test]
+    async fn the_reload_plan_leaves_out_the_datasets_the_session_holds() {
+        use polars::prelude::*;
+        let pm = manager().await;
+        let id = pm.sessions().create_session(None).await.unwrap();
+        let session = pm.sessions().get_session(&id).await.unwrap();
+        let meta = |name: &str, source: Option<&str>| {
+            let mut m = crate::db::DatasetMeta::new(
+                id.clone(),
+                name.into(),
+                "csv".into(),
+                2,
+                1,
+                vec!["x".into()],
+            );
+            m.source_path = source.map(String::from);
+            m
+        };
+        for m in [
+            meta("held_upload", None),
+            meta("held_file", Some("held.csv")),
+            meta("gone_upload", None),
+            meta("gone_file", Some("gone.csv")),
+        ] {
+            pm.db().save_dataset_meta(&m).await.unwrap();
+        }
+        for name in ["held_upload", "held_file"] {
+            let d = p2a_core::data::Dataset::new(df! {"x" => [1.0, 2.0]}.unwrap());
+            session.datasets.write().await.insert(name.to_string(), d);
+        }
+
+        let plan = pm.reload_plan(&id).await.unwrap();
+        let sources: Vec<_> = plan.sources.iter().map(|s| s.name.as_str()).collect();
+        let skipped: Vec<_> = plan.skipped.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(sources, ["gone_file"]);
+        assert_eq!(skipped, ["gone_upload"]);
     }
 
     /// A reloaded dataset goes in only within the per-session and the total
