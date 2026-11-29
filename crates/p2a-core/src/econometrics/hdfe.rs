@@ -1035,7 +1035,11 @@ impl fmt::Display for HdfeResult {
         writeln!(f)?;
 
         writeln!(f, "R-squared (within): {:.4}", self.r_squared_within)?;
-        writeln!(f, "Adj. R-squared: {:.4}", self.adj_r_squared_within)?;
+        writeln!(
+            f,
+            "Adj. R-squared (within, plm convention): {:.4}",
+            self.adj_r_squared_within
+        )?;
         writeln!(
             f,
             "F-statistic: {:.4} (p-value: {:.4})",
@@ -2038,6 +2042,13 @@ mod tests {
         assert!(result.iterations < 100);
         assert_eq!(result.fe_dimensions.len(), 2);
         assert_eq!(result.fe_counts.len(), 2);
+        // The adjusted within R-squared is plm's (fixest's `war2` uses other
+        // degrees of freedom), and the text says so.
+        let text = result.to_string();
+        assert!(
+            text.contains("Adj. R-squared (within, plm convention): "),
+            "{text}"
+        );
         assert_eq!(result.fe_counts[0], 3); // 3 firms
         assert_eq!(result.fe_counts[1], 4); // 4 years
 
