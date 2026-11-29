@@ -468,42 +468,12 @@ pub(crate) fn report_conversation_error(
     }
 }
 
-/// Create a conversation and make it current (the sidebar's "+" and
-/// Ctrl+N; the caller has checked `switch_blocked`). A conversation created
-/// while a send started meanwhile is listed, not made current. Failures go
-/// through [`report_conversation_error`].
-pub(crate) async fn start_new_conversation(
-    session: Signal<SessionState>,
-    mut conv: Signal<super::ConversationState>,
-    chat: Signal<super::ChatState>,
-) {
-    conv.write().set_operating(true);
-    let session_id = match ensure_session(session).await {
-        Ok(id) => id,
-        Err(e) => {
-            report_conversation_error(session, conv, chat, e);
-            return;
-        }
-    };
-    match api()
-        .create_conversation(&session_id, "New Conversation")
-        .await
-    {
-        Ok(conversation) => {
-            tracing::info!("Created conversation: {}", conversation.id);
-            let id = conversation.id.clone();
-            let mut c = conv.write();
-            c.add_conversation(conversation);
-            if !chat.read().is_busy() {
-                c.set_current_conversation(Some(id));
-            }
-            c.set_operating(false);
-        }
-        Err(e) => {
-            tracing::warn!("Failed to create conversation: {}", e);
-            report_conversation_error(session, conv, chat, e);
-        }
-    }
+/// Start a new analysis (the sidebar's "+" and Ctrl+N; the caller has checked
+/// `switch_blocked`): the current conversation is left and the welcome screen
+/// shows. No conversation is created on the server until the first message is
+/// sent, so a new analysis that is never used leaves no empty entry.
+pub(crate) fn start_new_conversation(mut conv: Signal<super::ConversationState>) {
+    conv.write().start_new();
 }
 
 #[cfg(test)]

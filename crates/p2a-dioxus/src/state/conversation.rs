@@ -338,6 +338,13 @@ impl ConversationState {
         self.current_messages.clear();
     }
 
+    /// Start a new analysis: leave the current conversation, list nothing. The first
+    /// message creates the conversation, so one never used leaves no empty entry.
+    pub fn start_new(&mut self) {
+        self.set_current_conversation(None);
+        self.error = None;
+    }
+
     /// Forget every conversation (their session ended).
     pub fn reset(&mut self) {
         *self = Self::new();
@@ -413,5 +420,23 @@ mod tests {
         assert!(!needs_title(&convs, "turn"));
         assert!(needs_title(&convs, "new"));
         assert!(!needs_title(&convs, "gone"));
+    }
+
+    /// "New analysis" only leaves the current conversation: nothing is listed until
+    /// the first message creates the conversation, so an analysis started and left
+    /// unused leaves no empty entry behind.
+    #[test]
+    fn a_new_analysis_lists_nothing_until_its_first_message() {
+        let mut conv = ConversationState::new();
+        conv.set_conversations(vec![conversation("a", "Sales analysis")]);
+        conv.set_current_conversation(Some("a".into()));
+        conv.set_error(Some("old error".into()));
+        conv.start_new();
+        assert_eq!(conv.current_conversation_id, None);
+        assert_eq!(conv.conversations.len(), 1);
+        assert!(conv.current_messages.is_empty());
+        assert_eq!(conv.error, None);
+        conv.start_new();
+        assert_eq!(conv.conversations.len(), 1);
     }
 }
