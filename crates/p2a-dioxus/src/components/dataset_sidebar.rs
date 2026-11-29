@@ -231,9 +231,9 @@ pub fn DatasetSidebar() -> Element {
                     }
                 } else {
                     // Dataset list
-                    if datasets_list.iter().any(|d| !d.in_memory) {
+                    if let Some(notice) = restart_notice(&datasets_list, result.is_some()) {
                         div { class: "m-[18px] mb-0 pl-3 py-1 border-l-4 border-[var(--k-orange)] text-[13px]", role: "status",
-                            "The server restarted, and the data marked below is no longer loaded. Reload it with the button above, or add the file again."
+                            "{notice}"
                         }
                     }
                     div {
@@ -278,6 +278,36 @@ pub fn DatasetSidebar() -> Element {
                 }
             }
         }
+    }
+}
+
+/// The restart notice while some of the data the reload button can bring back
+/// (a file the server read, a bundled example) is unloaded.
+const RESTART_NOTICE_RELOAD: &str = "The server restarted, and the data marked below is no longer loaded. Reload it with the button above, or add the file again.";
+
+/// The restart notice when the only unloaded data is data the reload button cannot
+/// bring back (an upload, a tool's output).
+const RESTART_NOTICE_NO_RELOAD: &str = "The server restarted, and the data marked below is no longer loaded. Add uploaded files again, and run the steps that made the others again.";
+
+/// The notice above the dataset list after a restart, given the listed datasets
+/// and whether a reload has run since the list was shown. Coefficient tables are
+/// folded away and never count. Data the reload button cannot bring back is said
+/// once; after a reload its result lines say what to do, and the notice goes.
+fn restart_notice(datasets: &[DatasetMeta], reload_tried: bool) -> Option<&'static str> {
+    let unloaded: Vec<&DatasetMeta> = datasets
+        .iter()
+        .filter(|d| !d.in_memory && !is_coefficient_table(d))
+        .collect();
+    let reloadable = |d: &&DatasetMeta| {
+        d.source_path.is_some()
+            || crate::examples::example_to_restore(&d.name, d.row_count, d.column_count).is_some()
+    };
+    if unloaded.iter().any(reloadable) {
+        Some(RESTART_NOTICE_RELOAD)
+    } else if !unloaded.is_empty() && !reload_tried {
+        Some(RESTART_NOTICE_NO_RELOAD)
+    } else {
+        None
     }
 }
 
@@ -549,5 +579,50 @@ mod tests {
             &COEFFICIENT_TABLE_COLUMNS[..6]
         )));
         assert!(!is_coefficient_table(&meta(None, &["term", "estimate"])));
+    }
+
+    fn unloaded(name: &str, source_path: Option<&str>, rows: i32, columns: &[&str]) -> DatasetMeta {
+        let mut d = meta(source_path, columns);
+        d.name = name.into();
+        d.row_count = rows;
+        d.in_memory = false;
+        d
+    }
+
+    /// The restart notice shows while the reload button can still bring something
+    /// back; data it cannot reload (an upload, a tool's output, a coefficient table)
+    /// keeps its mark on the card but no longer holds the notice up after a reload.
+    #[test]
+    fn the_restart_notice_goes_once_nothing_left_can_be_reloaded() {
+        let cols9 = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+        let from_file = unloaded("sales", Some("sales.csv"), 10, &["x"]);
+        let example = unloaded("lalonde", None, 614, &cols9);
+        let upload = unloaded("survey", None, 50, &["q1", "q2"]);
+        let made = unloaded("sales_filtered", None, 7, &["x"]);
+        let coef = unloaded("d_ols_y", None, 2, &COEFFICIENT_TABLE_COLUMNS);
+        let mut loaded = meta(Some("other.csv"), &["x"]);
+        loaded.name = "other".into();
+
+        // a file or a bundled example can be reloaded: the notice says so, before
+        // and after a reload attempt
+        for tried in [false, true] {
+            assert_eq!(
+                restart_notice(&[from_file.clone(), loaded.clone()], tried),
+                Some(RESTART_NOTICE_RELOAD)
+            );
+            assert_eq!(
+                restart_notice(&[example.clone(), upload.clone()], tried),
+                Some(RESTART_NOTICE_RELOAD)
+            );
+        }
+        // only data the button cannot reload: said once, gone after a reload
+        assert_eq!(
+            restart_notice(&[upload.clone(), made.clone(), loaded.clone()], false),
+            Some(RESTART_NOTICE_NO_RELOAD)
+        );
+        assert_eq!(restart_notice(&[upload, made, loaded.clone()], true), None);
+        // coefficient tables are folded away and never hold the notice up
+        assert_eq!(restart_notice(&[coef, loaded.clone()], false), None);
+        assert_eq!(restart_notice(&[loaded], false), None);
     }
 }
