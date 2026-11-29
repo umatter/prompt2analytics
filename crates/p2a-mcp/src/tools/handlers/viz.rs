@@ -2153,16 +2153,14 @@ mod tests {
             t.contains("Correlations (as drawn):") && t.contains(&want),
             "{t}"
         );
-        // The handler's sentence equals the last line of CorrelationMatrix's table.
+        // The handler's sentence equals the range line of CorrelationMatrix's table.
         let corr = p2a_core::stats::correlation_matrix(&Dataset::new(heatmap_frame())).unwrap();
-        assert_eq!(
-            pairwise_note(&corr).as_deref(),
-            corr.to_string_table().lines().last()
-        );
-        assert!(
-            all.ends_with(corr.to_string_table().lines().last().unwrap()),
-            "{all}"
-        );
+        let table = corr.to_string_table();
+        let range_line = table
+            .lines()
+            .find(|l| l.starts_with("Pairwise complete observations:"));
+        assert_eq!(pairwise_note(&corr).as_deref(), range_line);
+        assert!(all.ends_with(range_line.unwrap()), "{all}");
     }
 
     #[test]
