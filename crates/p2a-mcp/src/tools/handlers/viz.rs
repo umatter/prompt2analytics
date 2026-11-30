@@ -12,6 +12,7 @@ use rmcp::{
 use crate::server::AnalyticsServer;
 use crate::tools::common::{append_missing_note, append_notes, chart_content, limit_refusal};
 use crate::tools::handlers::data::format_significant;
+use crate::tools::handlers::regression::is_coefficient_table;
 use crate::tools::limits;
 use crate::tools::requests::viz::*;
 
@@ -212,6 +213,17 @@ fn text_axis_error(df: &DataFrame, name: &str) -> String {
          Do not repeat this call: use another x column (numeric or date columns: {}), or \
          viz_boxplot to compare groups.",
         crate::tools::common::echo_list(&usable, ", ", 20)
+    )
+}
+
+/// The refusal of a scatter, line or box plot of a saved coefficient table (one row per term),
+/// which none of them shows as a model; a boxplot of one value per term looks like a result.
+fn coefficient_table_refusal(dataset: &str, tool: &str) -> String {
+    format!(
+        "Dataset '{dataset}' is a saved coefficient table (one row per term), which {tool} cannot \
+         show as a coefficient plot. Do not repeat this call: plot it with \
+         viz_coefficient(dataset = '{dataset}'), which draws each term's estimate with its 95% \
+         confidence interval."
     )
 }
 
@@ -607,6 +619,11 @@ impl AnalyticsServer {
             "viz_scatter",
         ) {
             Ok(p) => p,
+            Err(_) if is_coefficient_table(&dataset) => {
+                return Ok(CallToolResult::error(vec![Content::text(
+                    coefficient_table_refusal(&request.dataset, "viz_scatter"),
+                )]));
+            }
             Err(e) => return Ok(CallToolResult::error(vec![Content::text(e)])),
         };
         let x_values = plotted.values(&request.x_column);
@@ -705,6 +722,11 @@ impl AnalyticsServer {
                 &format!("viz_line series '{y_col_name}'"),
             ) {
                 Ok(p) => p,
+                Err(_) if is_coefficient_table(&dataset) => {
+                    return Ok(CallToolResult::error(vec![Content::text(
+                        coefficient_table_refusal(&request.dataset, "viz_line"),
+                    )]));
+                }
                 Err(e) => return Ok(CallToolResult::error(vec![Content::text(e)])),
             };
             x_dates = plotted.dates;
@@ -842,6 +864,11 @@ impl AnalyticsServer {
             }
         };
 
+        if is_coefficient_table(&dataset) {
+            return Ok(CallToolResult::error(vec![Content::text(
+                coefficient_table_refusal(&request.dataset, "viz_boxplot"),
+            )]));
+        }
         let df = dataset.df();
 
         // One column split by a group column: one box per level, rows with a missing value
@@ -2285,5 +2312,124 @@ mod tests {
             "{}",
             text(&r)
         );
+    }
+
+    /// A scatter, line or box plot of a saved coefficient table does not show the model: the
+    /// text-axis and non-numeric refusals and the boxplot point to viz_coefficient instead of
+    /// to a boxplot of one value per term. Other datasets keep their messages.
+    #[test]
+    fn plots_of_a_coefficient_table_point_to_viz_coefficient() {
+        let table = crate::tools::handlers::regression::coefficient_table_from(
+            &["value".to_string(), "capital".to_string()],
+            &[0.110, 0.310],
+            &[0.012, 0.017],
+            &[9.29, 17.87],
+            &[1e-16, 1e-40],
+            &[(0.087, 0.134), (0.276, 0.344)],
+        )
+        .unwrap();
+        let other = df!("label" => ["a", "b", "c"], "y" => [1.5, 2.25, 2.0]).unwrap();
+        let server = server_with(vec![("m", table.df().clone()), ("d", other)]);
+        let want = "viz_coefficient(dataset = 'm')";
+        let calls: Vec<(&str, CallToolResult)> = vec![
+            (
+                "scatter, text x",
+                run(
+                    Limits::off(),
+                    server.viz_scatter(Parameters(
+                        serde_json::from_value(serde_json::json!(
+                        {"dataset": "m", "x_column": "term", "y_column": "estimate"}))
+                        .unwrap(),
+                    )),
+                ),
+            ),
+            (
+                "scatter, text y",
+                run(
+                    Limits::off(),
+                    server.viz_scatter(Parameters(
+                        serde_json::from_value(serde_json::json!(
+                        {"dataset": "m", "x_column": "estimate", "y_column": "term"}))
+                        .unwrap(),
+                    )),
+                ),
+            ),
+            (
+                "line, text x",
+                run(
+                    Limits::off(),
+                    server.viz_line(Parameters(
+                        serde_json::from_value(serde_json::json!(
+                        {"dataset": "m", "x_column": "term", "y_columns": ["estimate"]}))
+                        .unwrap(),
+                    )),
+                ),
+            ),
+            (
+                "boxplot by term",
+                run(
+                    Limits::off(),
+                    server.viz_boxplot(Parameters(
+                        serde_json::from_value(serde_json::json!(
+                        {"dataset": "m", "columns": ["estimate"], "group_column": "term"}))
+                        .unwrap(),
+                    )),
+                ),
+            ),
+            (
+                "boxplot of a column",
+                run(
+                    Limits::off(),
+                    server.viz_boxplot(Parameters(
+                        serde_json::from_value(serde_json::json!(
+                        {"dataset": "m", "columns": ["estimate"]}))
+                        .unwrap(),
+                    )),
+                ),
+            ),
+        ];
+        for (what, r) in &calls {
+            assert_eq!(r.is_error, Some(true), "{what}: {}", text(r));
+            assert!(text(r).contains(want), "{what}: {}", text(r));
+            assert!(
+                !text(r).contains("viz_boxplot to compare"),
+                "{what}: {}",
+                text(r)
+            );
+        }
+
+        // other datasets: unchanged messages and plots
+        let r = run(
+            Limits::off(),
+            server.viz_line(Parameters(
+                serde_json::from_value(serde_json::json!(
+                {"dataset": "d", "x_column": "label", "y_columns": ["y"]}))
+                .unwrap(),
+            )),
+        );
+        assert!(
+            text(&r).contains("viz_boxplot to compare groups"),
+            "{}",
+            text(&r)
+        );
+        let r = run(
+            Limits::off(),
+            server.viz_boxplot(Parameters(
+                serde_json::from_value(serde_json::json!(
+                {"dataset": "d", "columns": ["y"], "group_column": "label"}))
+                .unwrap(),
+            )),
+        );
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        // a scatter of two numeric columns of the table still draws
+        let r = run(
+            Limits::off(),
+            server.viz_scatter(Parameters(
+                serde_json::from_value(serde_json::json!(
+                {"dataset": "m", "x_column": "std_error", "y_column": "estimate"}))
+                .unwrap(),
+            )),
+        );
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
     }
 }

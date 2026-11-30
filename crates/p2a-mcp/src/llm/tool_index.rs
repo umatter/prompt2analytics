@@ -20,7 +20,8 @@ pub const P2A_HELP: &str = "p2a_help";
 pub const P2A_RUN: &str = "p2a_run";
 
 /// Tools sent with their full schemas in index mode: the tools the paper's evaluation prompts
-/// expect most, data management and the common plots.
+/// expect most, data management and the common plots (with viz_coefficient, which the replies of
+/// regression_ols and the panel models name for their saved coefficient tables).
 pub const CORE_TOOLS: &[&str] = &[
     "load_dataset",
     "create_dataset",
@@ -53,6 +54,7 @@ pub const CORE_TOOLS: &[&str] = &[
     "viz_histogram",
     "viz_line",
     "viz_boxplot",
+    "viz_coefficient",
 ];
 
 /// Most bytes the index may take in the system prompt (about 6,000 tokens).
@@ -346,6 +348,25 @@ mod tests {
     fn index_stays_under_budget() {
         let n = index_text(&callable).len();
         assert!(n <= INDEX_BYTE_BUDGET, "{n} bytes");
+    }
+
+    /// The plot a core fit's reply names for its saved coefficient table ("plot them with
+    /// viz_coefficient(...)") has its full schema too, so "plot the coefficients" finds it.
+    #[test]
+    fn the_plot_a_core_fits_reply_names_is_a_core_tool() {
+        let line = crate::tools::handlers::regression::with_saved_table_line(
+            Ok("m".into()),
+            String::new(),
+        );
+        let named: Vec<&str> = registry()
+            .iter()
+            .map(|t| t.name.as_str())
+            .filter(|n| line.contains(&format!("{n}(")))
+            .collect();
+        assert_eq!(named, ["viz_coefficient"], "{line}");
+        for n in named {
+            assert!(CORE_TOOLS.contains(&n), "{n}");
+        }
     }
 
     #[test]
