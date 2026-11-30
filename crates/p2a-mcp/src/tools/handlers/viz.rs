@@ -293,6 +293,43 @@ fn grouped_points(
     Ok((lines, unlabelled))
 }
 
+/// The legend entry of a band: "95% interval" when the two columns are one pair of interval
+/// bounds (`lower_95`/`upper_95`, `Lo 80`/`Hi 80`, `lwr`/`upr`) whose shared rest is a level in
+/// (0, 100) or nothing ("interval"); otherwise the two names, "lower to upper".
+fn band_label(lower: &str, upper: &str) -> String {
+    const PAIRS: [(&str, &str); 4] = [
+        ("lower", "upper"),
+        ("low", "high"),
+        ("lo", "hi"),
+        ("lwr", "upr"),
+    ];
+    let lo = lower.to_lowercase();
+    let hi = upper.to_lowercase();
+    for (a, b) in PAIRS {
+        let (Some(at), Some(bt)) = (lo.find(a), hi.find(b)) else {
+            continue;
+        };
+        let rest_lo = format!("{}{}", &lo[..at], &lo[at + a.len()..]);
+        let rest_hi = format!("{}{}", &hi[..bt], &hi[bt + b.len()..]);
+        if rest_lo != rest_hi {
+            continue;
+        }
+        let rest =
+            rest_lo.trim_matches(|c: char| c == '_' || c == '-' || c == '.' || c.is_whitespace());
+        if rest.is_empty() {
+            return "interval".to_string();
+        }
+        if let Ok(level) = rest.parse::<f64>()
+            && level > 0.0
+            && level < 100.0
+        {
+            return format!("{rest}% interval");
+        }
+        break;
+    }
+    format!("{lower} to {upper}")
+}
+
 /// A numeric column over every row, a missing value as NaN (for an optional band whose gaps
 /// are drawn as gaps); ±Inf kept.
 fn numeric_with_gaps(df: &DataFrame, name: &str) -> Result<Vec<f64>, String> {
@@ -729,7 +766,7 @@ impl AnalyticsServer {
                 let df = dataset.df();
                 let read = || -> Result<Band, String> {
                     Ok(Band {
-                        label: format!("{lower} to {upper}"),
+                        label: band_label(lower, upper),
                         x: with_gaps(df, &request.x_column, Role::Axis)?,
                         lower: numeric_with_gaps(df, lower)?,
                         upper: numeric_with_gaps(df, upper)?,
@@ -1569,6 +1606,24 @@ impl AnalyticsServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_band_of_interval_columns_is_named_by_its_level() {
+        assert_eq!(band_label("lower_95", "upper_95"), "95% interval");
+        assert_eq!(band_label("lower_80", "upper_80"), "80% interval");
+        assert_eq!(band_label("Lo 99.5", "Hi 99.5"), "99.5% interval");
+        assert_eq!(band_label("ci_lower", "ci_upper"), "ci_lower to ci_upper");
+        assert_eq!(band_label("lwr", "upr"), "interval");
+        assert_eq!(band_label("lower", "upper"), "interval");
+        // names that are not one pair, or a level outside (0, 100), stay as they are
+        assert_eq!(band_label("lower_95", "upper_80"), "lower_95 to upper_80");
+        assert_eq!(band_label("min_temp", "max_temp"), "min_temp to max_temp");
+        assert_eq!(
+            band_label("lower_150", "upper_150"),
+            "lower_150 to upper_150"
+        );
+        assert_eq!(band_label("lower_x", "upper_x"), "lower_x to upper_x");
+    }
     use crate::tools::limits::{self, Limits};
     use p2a_core::Dataset;
     use p2a_core::polars::prelude::*;
