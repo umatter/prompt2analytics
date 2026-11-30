@@ -376,7 +376,7 @@ fn run_ols_request(
     .map_err(|e| format!("Regression failed: {e}"))
 }
 
-/// The columns of a saved coefficient table, in order; `viz_coefficient(model = ...)`
+/// The columns of a saved coefficient table, in order; `viz_coefficient(dataset = ...)`
 /// reads `term`, `estimate`, `ci_lower` and `ci_upper` from it.
 pub(crate) const COEFFICIENT_TABLE_COLUMNS: [&str; 7] = [
     "term",
@@ -455,7 +455,7 @@ pub(crate) fn with_saved_table_line(saved: Result<String, String>, text: String)
     match saved {
         Ok(name) => format!(
             "Coefficients saved as dataset '{name}' (columns {}); plot them with \
-             viz_coefficient(model = '{name}').\n\n{text}",
+             viz_coefficient(dataset = '{name}').\n\n{text}",
             COEFFICIENT_TABLE_COLUMNS.join(", ")
         ),
         Err(e) => format!("{text}\n\nNote: the coefficient table was not saved: {e}"),
@@ -1771,6 +1771,26 @@ mod tests {
             .unwrap();
         assert_eq!(r.is_error, Some(true));
         assert!(text(&r).contains("regression_ols"), "{}", text(&r));
+    }
+
+    /// The call the saved-table line suggests is one viz_coefficient accepts as written: each
+    /// `name = 'value'` pair is a field of its request.
+    #[test]
+    fn the_saved_table_line_suggests_a_call_viz_coefficient_accepts() {
+        let line = with_saved_table_line(Ok("m".to_string()), String::new());
+        let start = line.find("viz_coefficient(").expect(&line) + "viz_coefficient(".len();
+        let inner = &line[start..start + line[start..].find(')').expect(&line)];
+        let mut args = serde_json::Map::new();
+        for pair in inner.split(',') {
+            let (k, v) = pair.split_once('=').expect(inner);
+            args.insert(
+                k.trim().into(),
+                Value::String(v.trim().trim_matches('\'').into()),
+            );
+        }
+        let req: Result<crate::tools::requests::viz::CoefficientPlotRequest, _> =
+            serde_json::from_value(Value::Object(args));
+        assert_eq!(req.expect(&line).dataset, "m");
     }
 
     /// The four smoothers return their vectors by one rule: the first 20 under

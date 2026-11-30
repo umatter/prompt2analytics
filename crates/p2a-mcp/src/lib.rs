@@ -11,6 +11,7 @@ pub mod audit;
 pub mod config;
 #[cfg(feature = "db")]
 pub mod db;
+pub mod examples;
 #[cfg(feature = "http")]
 pub mod exec;
 #[cfg(feature = "llm")]

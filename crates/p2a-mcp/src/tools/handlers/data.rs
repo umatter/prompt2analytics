@@ -1828,9 +1828,48 @@ impl AnalyticsServer {
         Ok(CallToolResult::success(vec![Content::text(result)]))
     }
 
+    /// Load a bundled example through `upload_dataset`, the path the web app's welcome
+    /// screen takes, and say that the bundled copy was loaded.
+    async fn load_bundled_example(
+        &self,
+        example: crate::examples::BundledExample,
+        name: Option<String>,
+    ) -> Result<CallToolResult, McpError> {
+        use base64::Engine;
+        let id = name.unwrap_or_else(|| example.name.to_string());
+        let request = UploadDatasetRequest {
+            content: base64::engine::general_purpose::STANDARD.encode(example.csv),
+            filename: format!("{}.csv", example.name),
+            name: Some(id.clone()),
+            file_type: None,
+        };
+        let mut result = self.upload_dataset(Parameters(request)).await?;
+        if result.is_error != Some(true)
+            && let Some(rmcp::model::RawContent::Text(t)) =
+                result.content.first_mut().map(|c| &mut c.raw)
+        {
+            let shown = if id == example.name {
+                format!("Loaded the bundled example '{id}'")
+            } else {
+                format!(
+                    "Loaded the bundled example '{}' as dataset '{id}'",
+                    example.name
+                )
+            };
+            let first = format!("Successfully uploaded dataset '{id}'");
+            t.text = match t.text.strip_prefix(&first) {
+                Some(rest) => {
+                    format!("{shown} (no file of that name is in the data directory){rest}")
+                }
+                None => format!("{shown}.\n\n{}", t.text),
+            };
+        }
+        Ok(result)
+    }
+
     /// Load a dataset from a file.
     #[tool(
-        description = "Load a dataset from a file. Supports CSV, Parquet (.parquet, .pq), Excel (xlsx, xls, xlsb, ods), Stata (dta), SAS (sas7bdat), JSON Lines (.jsonl, .ndjson) and JSON record arrays (.json). CSV text \"NA\" and empty fields are read as missing (set na_strings to change this). Returns dataset information including dimensions and column types. A declared file_type must match the extension."
+        description = "Load a dataset from a file. Supports CSV, Parquet (.parquet, .pq), Excel (xlsx, xls, xlsb, ods), Stata (dta), SAS (sas7bdat), JSON Lines (.jsonl, .ndjson) and JSON record arrays (.json). CSV text \"NA\" and empty fields are read as missing (set na_strings to change this). Returns dataset information including dimensions and column types. A declared file_type must match the extension. The example datasets grunfeld, lalonde and air_passengers are bundled: a path naming one (path = 'grunfeld') loads it when no such file is in the data directory."
     )]
     pub async fn load_dataset(
         &self,
@@ -1842,13 +1881,23 @@ impl AnalyticsServer {
         ) {
             return Ok(CallToolResult::error(vec![Content::text(e)]));
         }
+        // A bundled example answers a path that is not a file here; reader options are for
+        // a file, so a request with them is not answered from the bundle.
+        let bundled = (request.na_strings.is_none() && request.value_labels.is_none())
+            .then(|| crate::examples::bundled_example(&request.path))
+            .flatten();
         let path = match path_jail::validate_data_path(&request.path) {
-            Ok(p) => p,
-            Err(e) => {
+            Ok(p) if bundled.is_none() || p.is_file() => p,
+            Err(e) if bundled.is_none() => {
                 return Ok(CallToolResult::error(vec![Content::text(format!(
                     "Refused to load dataset: {}",
                     e
                 ))]));
+            }
+            // no file of that name here: the bundled copy
+            _ => {
+                let example = bundled.expect("the arms above take every path without one");
+                return self.load_bundled_example(example, request.name).await;
             }
         };
 
@@ -4579,6 +4628,60 @@ mod tests {
             "{}",
             text(&r)
         );
+    }
+
+    /// A path naming a bundled example that is not a file in the data directory loads the
+    /// bundled copy and says so; a real file of that name is loaded instead, and a
+    /// request with reader options for a file is not answered from the bundle.
+    #[test]
+    fn load_dataset_loads_a_bundled_example_by_name() {
+        use crate::tools::common::test_support::{server_with, text};
+        let (rt, server) = server_with(vec![]);
+        let load = |args: serde_json::Value| {
+            let req: LoadDatasetRequest = serde_json::from_value(args).unwrap();
+            rt.block_on(server.load_dataset(Parameters(req))).unwrap()
+        };
+        let shape = |name: &str| {
+            rt.block_on(async {
+                let ds = server.datasets.read().await;
+                ds.get(name).map(|d| (d.df().height(), d.df().width()))
+            })
+        };
+
+        let r = load(json!({"path": "example://grunfeld.csv"}));
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        assert!(
+            text(&r).starts_with("Loaded the bundled example 'grunfeld'"),
+            "{}",
+            text(&r)
+        );
+        assert!(text(&r).contains("200 rows x 5 columns"), "{}", text(&r));
+        assert_eq!(shape("grunfeld"), Some((200, 5)));
+
+        let r = load(json!({"path": "lalonde", "name": "ll"}));
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        assert_eq!(shape("ll"), Some((614, 9)));
+
+        // reader options are for a file: no bundled copy
+        let r = load(json!({"path": "air_passengers.csv", "na_strings": ["-99"]}));
+        assert_eq!(r.is_error, Some(true), "{}", text(&r));
+        assert_eq!(shape("air_passengers"), None);
+
+        // a real file of that name wins
+        let dir = tempfile::Builder::new()
+            .prefix("examples_")
+            .tempdir_in(crate::path_jail::allowed_data_root().unwrap())
+            .unwrap();
+        let csv = dir.path().join("grunfeld.csv");
+        std::fs::write(&csv, "firm,inv\n1,2.5\n2,3.5\n").unwrap();
+        let r = load(json!({"path": csv.to_str().unwrap(), "name": "mine"}));
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        assert!(!text(&r).contains("bundled"), "{}", text(&r));
+        assert_eq!(shape("mine"), Some((2, 2)));
+
+        // a name that is no example keeps the old error
+        let r = load(json!({"path": "example://nosuch.csv"}));
+        assert_eq!(r.is_error, Some(true), "{}", text(&r));
     }
 
     /// value_labels: a Stata file keeps its codes and lists the labels and the reader's
