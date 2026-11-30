@@ -317,6 +317,16 @@ fn format_diagnostic_warnings(report: &p2a_core::diagnostics::IdentificationRepo
     output
 }
 
+/// The matching reply's last line: the call that estimates the effect on the matched sample.
+pub(crate) fn effect_call_line(name: &str, treatment: &str) -> String {
+    format!(
+        "Matching does not estimate the effect. When the question asks for it, run next: \
+         regression_ols(dataset = '{name}', y = <outcome>, x = ['{treatment}'], weights = \
+         'weights'); the coefficient of {treatment} is the effect on the treated (unweighted \
+         estimates are wrong whenever the matching weights differ)."
+    )
+}
+
 #[tool_router(router = causal_router, vis = "pub")]
 impl AnalyticsServer {
     /// Run IV/2SLS regression.
@@ -1344,11 +1354,8 @@ impl AnalyticsServer {
         if replaced {
             output.push_str(&format!(" (replacing the existing dataset '{name}')"));
         }
-        output.push_str(&format!(
-            "\nTo estimate the effect, regress the outcome on the treatment in '{name}' with \
-             regression_ols and weights = 'weights' (unweighted estimates are wrong whenever \
-             the matching weights differ)."
-        ));
+        output.push('\n');
+        output.push_str(&effect_call_line(&name, &request.treatment));
         Ok(CallToolResult::success(vec![Content::text(output)]))
     }
 
@@ -3129,6 +3136,34 @@ impl AnalyticsServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The next step the matching reply names is a regression_ols call the request accepts
+    /// once the outcome is filled in: the matched sample, the treatment and the weights.
+    #[test]
+    fn the_matching_reply_names_a_regression_ols_call() {
+        let line = super::effect_call_line("lalonde_matched", "treat");
+        let start = line.find("regression_ols(").expect(&line) + "regression_ols(".len();
+        let inner = &line[start..start + line[start..].find(')').expect(&line)];
+        let mut args = serde_json::Map::new();
+        for pair in inner.split(", ").filter(|p| p.contains(" = ")) {
+            let (k, v) = pair.split_once(" = ").expect(inner);
+            let v = v.trim();
+            let value = if let Some(list) = v.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                serde_json::json!([list.trim_matches('\'')])
+            } else if v == "<outcome>" {
+                serde_json::json!("re78")
+            } else {
+                serde_json::json!(v.trim_matches('\''))
+            };
+            args.insert(k.trim().to_string(), value);
+        }
+        let req: crate::tools::requests::regression::OlsRequest =
+            serde_json::from_value(serde_json::Value::Object(args)).expect(&line);
+        assert_eq!(req.dataset, "lalonde_matched");
+        assert_eq!(req.x, ["treat"]);
+        assert_eq!(req.weights.as_deref(), Some("weights"));
+        assert!(line.contains("<outcome>"), "{line}");
+    }
     use crate::tools::common::test_support::{server_with, text};
     use p2a_core::polars::prelude::{DataFrame, DataType, NamedFrom, Series};
     use p2a_validation::Case;

@@ -43,7 +43,7 @@ pub const EXAMPLES: [Example; 3] = [
         name: "lalonde",
         title: "Job training and earnings (NSW, LaLonde 1986)",
         question: "Did the training programme raise earnings in 1978?",
-        prompt: "In lalonde, estimate the effect of treat on re78 with propensity score matching on age, educ, race, married, nodegree, re74 and re75.",
+        prompt: "In lalonde, match treated and control units by propensity score on age, educ, race, married, nodegree, re74 and re75, then estimate the effect of treat on re78 on the matched sample.",
         csv: include_str!("../../p2a-mcp/assets/examples/lalonde.csv"),
         rows: 614,
         cols: 9,

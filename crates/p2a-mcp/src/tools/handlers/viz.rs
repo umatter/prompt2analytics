@@ -878,8 +878,10 @@ impl AnalyticsServer {
             let [col_name] = request.columns.as_slice() else {
                 return Ok(CallToolResult::error(vec![Content::text(format!(
                     "group_column splits one column into boxes: give exactly one column in \
-                     columns, not {}",
-                    request.columns.len()
+                     columns, not {}. Do not repeat this call: make one call per column ({}), \
+                     each with group_column = '{group}'.",
+                    request.columns.len(),
+                    crate::tools::common::echo_list(&request.columns, ", ", 20)
                 ))]));
             };
             let plotted = match plotted_columns(df, &[(col_name, Role::Numeric)], 0, "viz_boxplot")
@@ -2431,5 +2433,28 @@ mod tests {
             )),
         );
         assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    }
+
+    /// A grouped boxplot of several columns is refused with the calls that work: one per
+    /// column, each naming the group column.
+    #[test]
+    fn a_grouped_boxplot_of_several_columns_says_one_call_per_column() {
+        let d = df!("g" => [0, 1, 0, 1], "a" => [1.5, 2.0, 2.5, 3.0], "b" => [0.5, 1.0, 1.5, 0.25])
+            .unwrap();
+        let server = server_with(vec![("d", d)]);
+        let r = run(
+            Limits::off(),
+            server.viz_boxplot(Parameters(
+                serde_json::from_value(serde_json::json!(
+                {"dataset": "d", "columns": ["a", "b"], "group_column": "g"}))
+                .unwrap(),
+            )),
+        );
+        assert_eq!(r.is_error, Some(true), "{}", text(&r));
+        assert!(
+            text(&r).contains("make one call per column (a, b), each with group_column = 'g'"),
+            "{}",
+            text(&r)
+        );
     }
 }
