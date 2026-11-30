@@ -1,4 +1,5 @@
-//! The x axis of the line and scatter charts: numbers, or days since 1970-01-01 labelled as dates.
+//! The numeric axes of the charts: numbers labelled with as many decimals as their ticks need,
+//! or days since 1970-01-01 labelled as dates.
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
 use plotters::coord::{
@@ -10,18 +11,74 @@ use std::ops::Range;
 /// Date labels that fit the default image width.
 const MAX_DATE_LABELS: usize = 7;
 
-/// An axis of numbers, which plotters labels, or of days since 1970-01-01.
-pub(super) struct XAxis {
+/// Tick labels a chart draws on an axis by default (plotters' `MeshStyle`: `n_x_labels`, `n_y_labels`),
+/// so the decimals are taken from the very ticks the mesh labels.
+const DEFAULT_LABELS: usize = 11;
+
+/// The most decimals a tick label gets before plotters' own formatting takes over.
+const MAX_DECIMALS: usize = 8;
+
+/// An axis of numbers or of days since 1970-01-01.
+pub(super) struct Axis {
     coord: RangedCoordf64,
     dates: bool,
+    /// Decimals of every number label: the fewest that write each default tick exactly.
+    decimals: Option<usize>,
 }
 
-impl XAxis {
+impl Axis {
     pub(super) fn new(range: Range<f64>, dates: bool) -> Self {
+        let coord: RangedCoordf64 = range.into();
+        let decimals = tick_decimals(&coord.key_points(DEFAULT_LABELS));
         Self {
-            coord: range.into(),
+            coord,
             dates,
+            decimals,
         }
+    }
+
+    /// An axis of numbers.
+    pub(super) fn numbers(range: Range<f64>) -> Self {
+        Self::new(range, false)
+    }
+}
+
+/// The fewest decimals that write every tick exactly ("0", "0.5", "0.25"), as R labels an
+/// axis; `None` when a tick needs more than `MAX_DECIMALS`. "Exactly" is to a millionth of the
+/// spacing of the ticks, so the rounding residue of a computed tick (0.30000000000000004, or
+/// 5e-17 for zero) does not ask for more decimals.
+fn tick_decimals(ticks: &[f64]) -> Option<usize> {
+    let finite: Vec<f64> = ticks.iter().copied().filter(|v| v.is_finite()).collect();
+    let spacing = finite
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .filter(|g| *g > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    let spacing = if spacing.is_finite() {
+        spacing
+    } else {
+        finite
+            .iter()
+            .map(|v| v.abs())
+            .fold(0.0, f64::max)
+            .max(f64::MIN_POSITIVE)
+    };
+    let exact = |v: f64, d: usize| {
+        let unit = 10f64.powi(-(d as i32));
+        (v / unit - (v / unit).round()).abs() * unit <= 1e-6 * spacing
+    };
+    finite
+        .iter()
+        .map(|&v| (0..=MAX_DECIMALS).find(|&d| exact(v, d)))
+        .try_fold(0, |most, d| d.map(|d| most.max(d)))
+}
+
+/// `value` with `decimals` decimals, never "-0".
+fn number_label(value: f64, decimals: usize) -> String {
+    let label = format!("{value:.decimals$}");
+    match label.strip_prefix('-') {
+        Some(rest) if rest.bytes().all(|b| b == b'0' || b == b'.') => rest.to_string(),
+        _ => label,
     }
 }
 
@@ -109,7 +166,7 @@ fn date_label(days: f64, span: f64) -> String {
     t.format(format).to_string()
 }
 
-impl Ranged for XAxis {
+impl Ranged for Axis {
     type FormatOption = NoDefaultFormatting;
     type ValueType = f64;
 
@@ -138,13 +195,16 @@ impl Ranged for XAxis {
     }
 }
 
-impl ValueFormatter<f64> for XAxis {
+impl ValueFormatter<f64> for Axis {
     fn format_ext(&self, value: &f64) -> String {
         if self.dates {
             let range = self.coord.range();
             date_label(*value, range.end - range.start)
         } else {
-            self.coord.format_ext(value)
+            match self.decimals {
+                Some(d) => number_label(*value, d),
+                None => self.coord.format_ext(value),
+            }
         }
     }
 }
@@ -180,6 +240,26 @@ mod tests {
             (1..=6).map(|d| format!("2020-01-0{d}")).collect::<Vec<_>>()
         );
         assert_eq!(labels(0.0..0.25).first().unwrap(), "01-01 00:00");
+    }
+
+    #[test]
+    fn number_labels_take_the_decimals_their_ticks_need() {
+        let label = |range: Range<f64>| {
+            let axis = Axis::numbers(range);
+            axis.coord
+                .key_points(DEFAULT_LABELS)
+                .iter()
+                .map(|v| axis.format_ext(v))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(label(0.0..60000.0)[..3], ["0", "10000", "20000"]);
+        assert_eq!(label(0.0..1.0)[..3], ["0.0", "0.1", "0.2"]);
+        assert_eq!(label(-2.0..2.0)[..3], ["-2.0", "-1.5", "-1.0"]);
+        assert_eq!(tick_decimals(&[0.0, 0.25, 0.5]), Some(2));
+        assert_eq!(tick_decimals(&[1e-12]), None);
+        assert_eq!(tick_decimals(&[5e-17, 0.1, 0.30000000000000004]), Some(1));
+        assert_eq!(number_label(-0.0001, 1), "0.0");
+        assert_eq!(number_label(-0.5, 1), "-0.5");
     }
 
     #[test]

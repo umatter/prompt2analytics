@@ -1,6 +1,6 @@
 //! Chart generation: histograms, scatter plots, box plots, line charts.
 
-use super::axis::XAxis;
+use super::axis::Axis;
 use super::colors::{CHART_PALETTE, DEFAULT_SERIES_COLOR, OUTLIER_COLOR, TREND_LINE_COLOR};
 use super::vector::{FigureBackend, SvgRecorder};
 use super::{DEFAULT_HEIGHT, DEFAULT_WIDTH, VisualizationError};
@@ -217,7 +217,7 @@ pub fn histogram(
             .margin(15)
             .x_label_area_size(50)
             .y_label_area_size(y_label_area(&y_range, 60, config.tick_font_size))
-            .build_cartesian_2d(x_range, y_range)
+            .build_cartesian_2d(Axis::numbers(x_range), y_range)
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -394,7 +394,7 @@ pub fn scatter_plot_grouped(
             .margin(10)
             .x_label_area_size(40)
             .y_label_area_size(y_label_area(&y_range, 50, config.tick_font_size))
-            .build_cartesian_2d(XAxis::new(x_range, config.x_dates), y_range)
+            .build_cartesian_2d(Axis::new(x_range, config.x_dates), Axis::numbers(y_range))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -543,7 +543,7 @@ pub fn rd_plot_chart(
             .margin(10)
             .x_label_area_size(40)
             .y_label_area_size(y_label_area(&y_range, 50, config.tick_font_size))
-            .build_cartesian_2d(x_range, y_range.clone())
+            .build_cartesian_2d(Axis::numbers(x_range), Axis::numbers(y_range.clone()))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
         chart
             .configure_mesh()
@@ -706,7 +706,7 @@ pub fn box_plot(
             .margin(10)
             .x_label_area_size(if x_label.is_empty() { 40 } else { 55 })
             .y_label_area_size(y_label_area(&y_range, 50, config.tick_font_size))
-            .build_cartesian_2d(x_range, y_range)
+            .build_cartesian_2d(Axis::numbers(x_range), Axis::numbers(y_range))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -961,7 +961,7 @@ pub fn line_chart_with_band(
             .margin(10)
             .x_label_area_size(40)
             .y_label_area_size(y_label_area(&y_range, 50, config.tick_font_size))
-            .build_cartesian_2d(XAxis::new(x_range, config.x_dates), y_range)
+            .build_cartesian_2d(Axis::new(x_range, config.x_dates), Axis::numbers(y_range))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -1171,7 +1171,7 @@ pub fn event_study_plot(
             .margin(10)
             .x_label_area_size(40)
             .y_label_area_size(y_label_area(&y_range, 60, config.tick_font_size))
-            .build_cartesian_2d(x_range, y_range)
+            .build_cartesian_2d(Axis::numbers(x_range), Axis::numbers(y_range))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -1368,7 +1368,7 @@ pub fn coefficient_plot(
                 .margin(10)
                 .x_label_area_size(40)
                 .y_label_area_size(120) // More space for variable names
-                .build_cartesian_2d(value_range, coef_range)
+                .build_cartesian_2d(Axis::numbers(value_range), Axis::numbers(coef_range))
                 .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
             chart
@@ -1431,7 +1431,7 @@ pub fn coefficient_plot(
                 .margin(10)
                 .x_label_area_size(60)
                 .y_label_area_size(y_label_area(&value_range, 60, config.tick_font_size))
-                .build_cartesian_2d(coef_range, value_range)
+                .build_cartesian_2d(Axis::numbers(coef_range), Axis::numbers(value_range))
                 .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
             chart
@@ -1667,7 +1667,7 @@ pub fn irf_plot(
             .margin(10)
             .x_label_area_size(40)
             .y_label_area_size(y_label_area(&y_range, 60, config.tick_font_size))
-            .build_cartesian_2d(x_range, y_range)
+            .build_cartesian_2d(Axis::numbers(x_range), Axis::numbers(y_range))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -2120,7 +2120,7 @@ fn generate_residuals_vs_fitted(
             .margin(10)
             .x_label_area_size(40)
             .y_label_area_size(y_label_area(&y_range, 50, config.tick_font_size))
-            .build_cartesian_2d(x_range, y_range)
+            .build_cartesian_2d(Axis::numbers(x_range), Axis::numbers(y_range))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -2222,7 +2222,7 @@ fn generate_qq_plot(
             .margin(10)
             .x_label_area_size(40)
             .y_label_area_size(y_label_area(&y_range, 50, config.tick_font_size))
-            .build_cartesian_2d(x_range, y_range)
+            .build_cartesian_2d(Axis::numbers(x_range), Axis::numbers(y_range))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -2303,7 +2303,7 @@ fn generate_scale_location(
             .margin(10)
             .x_label_area_size(40)
             .y_label_area_size(y_label_area(&y_range, 50, config.tick_font_size))
-            .build_cartesian_2d(x_range, y_range)
+            .build_cartesian_2d(Axis::numbers(x_range), Axis::numbers(y_range))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -2386,7 +2386,7 @@ fn generate_residuals_vs_leverage(
             .margin(10)
             .x_label_area_size(40)
             .y_label_area_size(y_label_area(&y_range, 50, config.tick_font_size))
-            .build_cartesian_2d(x_range, y_range)
+            .build_cartesian_2d(Axis::numbers(x_range), Axis::numbers(y_range))
             .map_err(|e| VisualizationError::PlottingError(e.to_string()))?;
 
         chart
@@ -3186,6 +3186,51 @@ mod tests {
         ] {
             assert!(svg.unwrap().contains("<circle"));
         }
+    }
+
+    /// Every text element of an SVG chart.
+    fn svg_texts(svg: &str) -> Vec<String> {
+        svg.split("</text>")
+            .filter_map(|t| t.rsplit('>').next())
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Whole-number ticks carry no ".0", and fractional ticks share one number of decimals.
+    #[test]
+    fn tick_labels_carry_no_needless_decimals() {
+        let x: Vec<f64> = (0..40)
+            .map(|i| f64::from(i) * 1500.0 + (f64::from(i) * 7.0).sin())
+            .collect();
+        let y: Vec<f64> = (0..40)
+            .map(|i| f64::from(i) / 40.0 + 0.01 * (f64::from(i) * 3.0).cos())
+            .collect();
+        let svg = scatter_plot(&x, &y, ChartConfig::default())
+            .unwrap()
+            .svg
+            .unwrap();
+        let texts = svg_texts(&svg);
+        assert!(texts.iter().any(|t| t == "20000"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.ends_with("000.0")), "{texts:?}");
+        let fractions: Vec<&String> = texts
+            .iter()
+            .filter(|t| t.starts_with("0.") || t.starts_with("1."))
+            .collect();
+        assert!(fractions.len() >= 3, "{texts:?}");
+        let decimals = |t: &str| t.split('.').nth(1).map_or(0, str::len);
+        assert!(
+            fractions
+                .iter()
+                .all(|t| decimals(t) == decimals(fractions[0])),
+            "{fractions:?}"
+        );
+        assert!(texts.iter().any(|t| t == "0.0" || t == "0.00"), "{texts:?}");
+
+        // the y axis of the residual plots too
+        let r = residual_diagnostics(&y, &x, None, ChartConfig::default()).unwrap();
+        let texts = svg_texts(&r.residuals_vs_fitted_svg.unwrap());
+        assert!(!texts.iter().any(|t| t.ends_with("000.0")), "{texts:?}");
     }
 
     /// A gap ends a stretch of the band, and the band is in the vector version.
