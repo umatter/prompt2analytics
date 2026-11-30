@@ -346,7 +346,7 @@ impl AnalyticsServer {
 
     /// Run K-means clustering.
     #[tool(
-        description = "K-means clustering (k-means++ starts, n_init restarts, Lloyd iterations until no assignment changes, as R's kmeans(algorithm = 'Lloyd')). Returns cluster sizes, centroids, inertia (R's tot.withinss), iterations and convergence, and a JSON block with each row's cluster (1..k, R's numbering; first 100 rows). With output_column, writes every row's cluster into the dataset. Seed: seed, else set_seed, else 42."
+        description = "K-means clustering (k-means++ starts, n_init restarts, Lloyd iterations until no assignment changes, as R's kmeans(algorithm = 'Lloyd')). Returns cluster sizes, centroids, inertia (R's tot.withinss), iterations and convergence, and a JSON block with each row's cluster (1..k, R's numbering; first 100 rows). With output_column, writes every row's cluster into the dataset. The columns are used as given, not standardized: when they are on different scales, standardize them first with munge_standardize. Seed: seed, else set_seed, else 42."
     )]
     pub async fn ml_kmeans(
         &self,
@@ -437,6 +437,93 @@ impl AnalyticsServer {
             json["note"] = format!("Showing the first {LABELS_SHOWN} of {n} assignments").into();
         }
         text.push_str("\n\nJSON Summary:\n");
+        text.push_str(&serde_json::to_string_pretty(&json).unwrap_or_default());
+        Ok(CallToolResult::success(vec![Content::text(text)]))
+    }
+
+    /// Internal validity indices of a clustering.
+    #[tool(
+        description = "Internal validity indices of a clustering, to compare clusterings or choose the number of clusters: average silhouette width (and per cluster), Calinski-Harabasz, Davies-Bouldin and Dunn, on Euclidean distances of the feature columns (as R's cluster::silhouette and clusterCrit::intCriteria). Higher is better for silhouette, Calinski-Harabasz and Dunn, lower for Davies-Bouldin. Labels come from a column, e.g. ml_kmeans with output_column; to choose k, run the clustering for each k and compare. Missing values are refused."
+    )]
+    pub async fn ml_cluster_validity(
+        &self,
+        Parameters(request): Parameters<ClusterValidityRequest>,
+    ) -> Result<CallToolResult, McpError> {
+        if request.columns.contains(&request.cluster_column) {
+            return error_text(format!(
+                "cluster_column '{}' must not be one of the feature columns.",
+                request.cluster_column
+            ));
+        }
+        let Some(dataset) = self.dataset_snapshot(&request.dataset).await else {
+            return dataset_not_found(&request.dataset);
+        };
+        let (data, _missing) = match numeric_matrix(&dataset, &request.columns, NaPolicy::Fail) {
+            Ok(d) => d,
+            Err(e) => return Ok(ml_error("", e)),
+        };
+        let groups = match p2a_core::data::columns::ColumnRequest::new(dataset.df())
+            .factor(&request.cluster_column)
+            .na(NaPolicy::Fail)
+            .extract()
+        {
+            Ok(c) => c,
+            Err(e) => return Ok(ml_error("", e)),
+        };
+        let factor = groups.factor(&request.cluster_column);
+        let labels: Vec<usize> = factor.codes.iter().map(|&c| c as usize).collect();
+        let fail = |e: &dyn std::fmt::Display| Ok(ml_error("Cluster validity failed: ", e));
+        let sil = match p2a_core::ml::cluster_validation::silhouette(data.view(), &labels) {
+            Ok(r) => r,
+            Err(e) => return fail(&e),
+        };
+        let ch = match p2a_core::ml::cluster_validation::calinski_harabasz(data.view(), &labels) {
+            Ok(r) => r,
+            Err(e) => return fail(&e),
+        };
+        let db = match p2a_core::ml::cluster_validation::davies_bouldin(data.view(), &labels) {
+            Ok(r) => r,
+            Err(e) => return fail(&e),
+        };
+        let dunn = match p2a_core::ml::cluster_validation::dunn_index(data.view(), &labels) {
+            Ok(r) => r,
+            Err(e) => return fail(&e),
+        };
+        let f = crate::tools::handlers::data::format_significant;
+        let mut text = format!(
+            "Cluster Validity\n\
+             ================\n\
+             Clusters: {} (n = {}), features: {}\n\
+             Average silhouette width: {} (from -1 to 1; higher is better)\n\
+             Calinski-Harabasz: {} (higher is better)\n\
+             Davies-Bouldin: {} (lower is better)\n\
+             Dunn: {} (higher is better)\n\n\
+             Average silhouette width by cluster:\n",
+            sil.n_clusters,
+            sil.n,
+            request.columns.join(", "),
+            f(sil.average_silhouette),
+            f(ch.ch_index),
+            f(db.db_index),
+            f(dunn.dunn_index),
+        );
+        let mut by_cluster = serde_json::Map::new();
+        for (code, level) in factor.levels.iter().enumerate() {
+            if let Some(&w) = sil.cluster_silhouettes.get(code) {
+                text.push_str(&format!("  {level}: {}\n", f(w)));
+                by_cluster.insert(level.clone(), serde_json::json!(w));
+            }
+        }
+        let json = serde_json::json!({
+            "n": sil.n,
+            "n_clusters": sil.n_clusters,
+            "average_silhouette": sil.average_silhouette,
+            "silhouette_by_cluster": by_cluster,
+            "calinski_harabasz": ch.ch_index,
+            "davies_bouldin": db.db_index,
+            "dunn": dunn.dunn_index,
+        });
+        text.push_str("\nJSON Summary:\n");
         text.push_str(&serde_json::to_string_pretty(&json).unwrap_or_default());
         Ok(CallToolResult::success(vec![Content::text(text)]))
     }
@@ -3576,6 +3663,57 @@ mod tests {
         })
         .unwrap();
         assert_ne!(r.is_error, Some(true), "{}", text_of(&r));
+    }
+
+    /// Points 0, 1, 10, 11 in clusters "a", "a", "b", "b": silhouette widths 1 - 1/10.5 and
+    /// 1 - 1/9.5 (mean 0.899749), Calinski-Harabasz (100 / 1) / (1 / 2) = 200, Davies-Bouldin
+    /// (0.5 + 0.5) / 10 = 0.1, Dunn 9 / 1 = 9.
+    #[tokio::test]
+    async fn ml_cluster_validity_reports_the_four_indices_by_hand() {
+        let server = AnalyticsServer::new();
+        let df = df!("x" => [0.0, 1.0, 10.0, 11.0], "g" => ["a", "a", "b", "b"]).unwrap();
+        server
+            .datasets
+            .write()
+            .await
+            .insert("d".to_string(), Dataset::new(df));
+        let req = |v: Value| Parameters(serde_json::from_value(v).unwrap());
+        let r = server
+            .ml_cluster_validity(req(
+                json!({"dataset": "d", "columns": ["x"], "cluster_column": "g"}),
+            ))
+            .await
+            .unwrap();
+        let t = text_of(&r);
+        assert_ne!(r.is_error, Some(true), "{t}");
+        for want in [
+            "Clusters: 2 (n = 4)",
+            "Average silhouette width: 0.899749",
+            "Calinski-Harabasz: 200",
+            "Davies-Bouldin: 0.1",
+            "Dunn: 9",
+            "a: 0.899749",
+        ] {
+            assert!(t.contains(want), "missing {want:?} in\n{t}");
+        }
+        // One cluster has no separation to measure; a missing label is refused.
+        let one = df!("x" => [0.0, 1.0, 2.0], "g" => [1i64, 1, 1]).unwrap();
+        let gap =
+            df!("x" => [0.0, 1.0, 2.0, 3.0], "g" => [Some(1i64), None, Some(2), Some(2)]).unwrap();
+        for (name, frame) in [("one", one), ("gap", gap)] {
+            server
+                .datasets
+                .write()
+                .await
+                .insert(name.to_string(), Dataset::new(frame));
+            let r = server
+                .ml_cluster_validity(req(
+                    json!({"dataset": name, "columns": ["x"], "cluster_column": "g"}),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(r.is_error, Some(true), "{name}: {}", text_of(&r));
+        }
     }
 
     #[test]

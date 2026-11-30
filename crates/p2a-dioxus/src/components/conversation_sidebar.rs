@@ -125,18 +125,12 @@ pub fn ConversationSidebar() -> Element {
     });
 
     // Handle new conversation. Refused while an answer streams (it would
-    // redirect the answer into the new conversation) or another change runs;
-    // a conversation created while a send started meanwhile is listed, not
-    // made current.
+    // redirect the answer into the new conversation) or another change runs.
     let handle_new_conversation = move |_| {
         if !may_switch(chat_state, conversation_state) {
             return;
         }
-        spawn(start_new_conversation(
-            session_state,
-            conversation_state,
-            chat_state,
-        ));
+        start_new_conversation(conversation_state);
     };
 
     // Handle select conversation. Refused while an answer streams: the stream

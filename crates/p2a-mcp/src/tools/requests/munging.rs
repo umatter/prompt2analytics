@@ -61,15 +61,23 @@ pub struct FilterDatasetRequest {
 
     /// Comparison operator
     #[schemars(
-        description = "Comparison operator: 'eq', 'ne', 'gt', 'ge', 'lt', 'le', 'contains', 'starts_with', 'ends_with'."
+        description = "Comparison operator: 'eq', 'ne', 'gt', 'ge', 'lt', 'le', 'contains', 'not_contains', 'starts_with', 'ends_with', 'regex', 'not_regex' (these take `value`), or 'in' / 'not_in' (these take `values`: keep the rows whose value is, or is not, one of the list)."
     )]
     pub op: String,
 
     /// Value to compare against
     #[schemars(
-        description = "Value to compare against (as string, will be parsed based on column type)."
+        description = "Value to compare against, for every operator except 'in' and 'not_in' (as string, parsed based on the column type)."
     )]
-    pub value: String,
+    #[serde(default)]
+    pub value: Option<String>,
+
+    /// Values for 'in' / 'not_in'
+    #[schemars(
+        description = "For 'in' and 'not_in' only: the list of values, each parsed as `value` is (e.g. [\"ok\", \"good service\"]). A missing cell is in no list: 'in' drops it, 'not_in' keeps it, as R's %in% does."
+    )]
+    #[serde(default)]
+    pub values: Option<Vec<String>>,
 
     /// Optional name for the resulting dataset
     #[schemars(

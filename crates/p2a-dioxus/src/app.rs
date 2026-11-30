@@ -385,11 +385,7 @@ pub fn App() -> Element {
                         conversation_state.write().error = Some(why.to_string());
                         return;
                     }
-                    spawn(start_new_conversation(
-                        session_state,
-                        conversation_state,
-                        chat_state,
-                    ));
+                    start_new_conversation(conversation_state);
                 }
                 Some(Shortcut::CloseTop) => {
                     let top = escape_stack.read().top().copied();

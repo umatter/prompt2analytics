@@ -40,6 +40,24 @@ pub struct KMeansRequest {
 }
 
 /// Request for DBSCAN clustering.
+/// Request for the internal validity indices of a clustering.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClusterValidityRequest {
+    #[schemars(description = "Name or ID of a previously loaded dataset.")]
+    pub dataset: String,
+
+    #[schemars(
+        description = "Names of the numeric feature columns the clustering used (standardized ones if the clustering used those)."
+    )]
+    pub columns: Vec<String>,
+
+    #[schemars(
+        description = "Column holding each row's cluster label (any type, e.g. the output_column of ml_kmeans or ml_cutree). Every row needs a label; at least 2 clusters and at most n - 1."
+    )]
+    pub cluster_column: String,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DBSCANRequest {

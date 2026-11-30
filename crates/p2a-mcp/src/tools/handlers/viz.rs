@@ -293,6 +293,43 @@ fn grouped_points(
     Ok((lines, unlabelled))
 }
 
+/// The legend entry of a band: "95% interval" when the two columns are one pair of interval
+/// bounds (`lower_95`/`upper_95`, `Lo 80`/`Hi 80`, `lwr`/`upr`) whose shared rest is a level in
+/// (0, 100) or nothing ("interval"); otherwise the two names, "lower to upper".
+fn band_label(lower: &str, upper: &str) -> String {
+    const PAIRS: [(&str, &str); 4] = [
+        ("lower", "upper"),
+        ("low", "high"),
+        ("lo", "hi"),
+        ("lwr", "upr"),
+    ];
+    let lo = lower.to_lowercase();
+    let hi = upper.to_lowercase();
+    for (a, b) in PAIRS {
+        let (Some(at), Some(bt)) = (lo.find(a), hi.find(b)) else {
+            continue;
+        };
+        let rest_lo = format!("{}{}", &lo[..at], &lo[at + a.len()..]);
+        let rest_hi = format!("{}{}", &hi[..bt], &hi[bt + b.len()..]);
+        if rest_lo != rest_hi {
+            continue;
+        }
+        let rest =
+            rest_lo.trim_matches(|c: char| c == '_' || c == '-' || c == '.' || c.is_whitespace());
+        if rest.is_empty() {
+            return "interval".to_string();
+        }
+        if let Ok(level) = rest.parse::<f64>()
+            && level > 0.0
+            && level < 100.0
+        {
+            return format!("{rest}% interval");
+        }
+        break;
+    }
+    format!("{lower} to {upper}")
+}
+
 /// A numeric column over every row, a missing value as NaN (for an optional band whose gaps
 /// are drawn as gaps); ±Inf kept.
 fn numeric_with_gaps(df: &DataFrame, name: &str) -> Result<Vec<f64>, String> {
@@ -331,6 +368,9 @@ fn pairwise_note(corr: &p2a_core::stats::CorrelationMatrix) -> Option<String> {
 /// The viz_heatmap reply (text, PNG): the selection is checked first (every name exists and is
 /// numeric, and no more variables than the image holds), then only the selected columns are
 /// correlated (all numeric columns without a selection).
+/// The heatmap reply lists the correlations of at most this many variables.
+const HEATMAP_VALUES_LISTED: usize = 12;
+
 fn heatmap_reply(
     dataset: &p2a_core::Dataset,
     selection: Option<&[String]>,
@@ -425,6 +465,28 @@ fn heatmap_reply(
         "Correlation heatmap generated successfully.\nVariables: {}",
         corr.columns.join(", ")
     );
+    // The values drawn in the cells, so the reply can quote them (the model does not read the
+    // image); a larger matrix is left to compute_correlation.
+    if corr.columns.len() <= HEATMAP_VALUES_LISTED {
+        description.push_str("\nCorrelations (as drawn):");
+        for (name, row) in corr.columns.iter().zip(&corr.matrix) {
+            let values: Vec<String> = row
+                .iter()
+                .map(|v| {
+                    if v.is_finite() {
+                        format!("{v:.3}")
+                    } else {
+                        "NA".to_string()
+                    }
+                })
+                .collect();
+            description.push_str(&format!(
+                "\n  {}: {}",
+                p2a_text::ellipsize(name, 40),
+                values.join(", ")
+            ));
+        }
+    }
     if let Some(note) = pairwise_note(&corr) {
         description.push('\n');
         description.push_str(&note);
@@ -704,7 +766,7 @@ impl AnalyticsServer {
                 let df = dataset.df();
                 let read = || -> Result<Band, String> {
                     Ok(Band {
-                        label: format!("{lower} to {upper}"),
+                        label: band_label(lower, upper),
                         x: with_gaps(df, &request.x_column, Role::Axis)?,
                         lower: numeric_with_gaps(df, lower)?,
                         upper: numeric_with_gaps(df, upper)?,
@@ -935,7 +997,7 @@ impl AnalyticsServer {
 
     /// Generate a correlation heatmap.
     #[tool(
-        description = "Correlation heatmap of numeric columns: Pearson correlations, each pair over the rows where both are present (R's cor(use = \"pairwise.complete.obs\")), on a diverging colour scale. At most 127 variables fit the image (labels are hidden above about 40); unknown or non-numeric names in columns are refused. Returns a base64-encoded PNG image."
+        description = "Correlation heatmap of numeric columns: Pearson correlations, each pair over the rows where both are present (R's cor(use = \"pairwise.complete.obs\")), on a diverging colour scale. At most 127 variables fit the image (labels are hidden above about 40); unknown or non-numeric names in columns are refused. Returns a base64-encoded PNG image and, for up to 12 variables, the correlations it shows."
     )]
     pub async fn viz_heatmap(
         &self,
@@ -1544,6 +1606,24 @@ impl AnalyticsServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_band_of_interval_columns_is_named_by_its_level() {
+        assert_eq!(band_label("lower_95", "upper_95"), "95% interval");
+        assert_eq!(band_label("lower_80", "upper_80"), "80% interval");
+        assert_eq!(band_label("Lo 99.5", "Hi 99.5"), "99.5% interval");
+        assert_eq!(band_label("ci_lower", "ci_upper"), "ci_lower to ci_upper");
+        assert_eq!(band_label("lwr", "upr"), "interval");
+        assert_eq!(band_label("lower", "upper"), "interval");
+        // names that are not one pair, or a level outside (0, 100), stay as they are
+        assert_eq!(band_label("lower_95", "upper_80"), "lower_95 to upper_80");
+        assert_eq!(band_label("min_temp", "max_temp"), "min_temp to max_temp");
+        assert_eq!(
+            band_label("lower_150", "upper_150"),
+            "lower_150 to upper_150"
+        );
+        assert_eq!(band_label("lower_x", "upper_x"), "lower_x to upper_x");
+    }
     use crate::tools::limits::{self, Limits};
     use p2a_core::Dataset;
     use p2a_core::polars::prelude::*;
@@ -2116,16 +2196,26 @@ mod tests {
         );
         let all = text(&heatmap(&server, None));
         assert!(all.contains("Variables: a, b, c\n"), "{all}");
-        // The handler's sentence equals the last line of CorrelationMatrix's table.
-        let corr = p2a_core::stats::correlation_matrix(&Dataset::new(heatmap_frame())).unwrap();
-        assert_eq!(
-            pairwise_note(&corr).as_deref(),
-            corr.to_string_table().lines().last()
-        );
+        // The drawn values are listed, row by row, so the reply can quote them.
+        let ab = p2a_core::stats::correlation_matrix(
+            &Dataset::new(heatmap_frame())
+                .select_columns(&["a", "b"])
+                .unwrap(),
+        )
+        .unwrap();
+        let want = format!("\n  a: 1.000, {:.3}\n", ab.matrix[0][1]);
         assert!(
-            all.ends_with(corr.to_string_table().lines().last().unwrap()),
-            "{all}"
+            t.contains("Correlations (as drawn):") && t.contains(&want),
+            "{t}"
         );
+        // The handler's sentence equals the range line of CorrelationMatrix's table.
+        let corr = p2a_core::stats::correlation_matrix(&Dataset::new(heatmap_frame())).unwrap();
+        let table = corr.to_string_table();
+        let range_line = table
+            .lines()
+            .find(|l| l.starts_with("Pairwise complete observations:"));
+        assert_eq!(pairwise_note(&corr).as_deref(), range_line);
+        assert!(all.ends_with(range_line.unwrap()), "{all}");
     }
 
     #[test]

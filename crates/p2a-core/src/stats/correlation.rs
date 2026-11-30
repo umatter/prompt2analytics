@@ -42,7 +42,8 @@ pub struct CorrelationMatrix {
 
 impl CorrelationMatrix {
     /// Format the correlation matrix as a readable string. When a missing value dropped rows from
-    /// some pair, a last line gives how many rows the entries use.
+    /// some pair, a line gives the range of rows the entries use and a second matrix gives each
+    /// pair's count.
     pub fn to_string_table(&self) -> String {
         let mut result = String::new();
 
@@ -68,6 +69,23 @@ impl CorrelationMatrix {
         if let Some(note) = self.pairwise_note() {
             result.push_str(&note);
             result.push('\n');
+            // Each pair's count, laid out as the matrix above.
+            result.push_str("Complete rows per pair:\n");
+            result.push_str(&format!("{:>12}", ""));
+            for col in &self.columns {
+                result.push_str(&format!("{:>12}", p2a_text::ellipsize(col, 10)));
+            }
+            result.push('\n');
+            for (i, row) in self.pair_n.iter().enumerate() {
+                result.push_str(&format!(
+                    "{:>12}",
+                    p2a_text::ellipsize(&self.columns[i], 10)
+                ));
+                for count in row {
+                    result.push_str(&format!("{:>12}", count));
+                }
+                result.push('\n');
+            }
         }
 
         result
@@ -310,9 +328,14 @@ mod tests {
         let t = correlation_matrix(&Dataset::new(gaps))
             .unwrap()
             .to_string_table();
-        assert!(
-            t.ends_with("Pairwise complete observations: 4 to 5 of 5 rows\n"),
-            "{t}"
+        // The range line, then each pair's count laid out as the matrix, so a
+        // reader can tell which correlation rests on how many rows.
+        let expected = format!(
+            "Pairwise complete observations: 4 to 5 of 5 rows\n\
+             Complete rows per pair:\n\
+             {:>12}{:>12}{:>12}\n{:>12}{:>12}{:>12}\n{:>12}{:>12}{:>12}\n",
+            "", "a", "b", "a", 4, 4, "b", 4, 5
         );
+        assert!(t.ends_with(&expected), "{t}");
     }
 }

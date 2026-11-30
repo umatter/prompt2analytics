@@ -46,6 +46,7 @@ use p2a_core::{
             estimate_join_shape,
             // Transform operations
             filter,
+            filter_in,
             fresh_seed,
             // Aggregate operations
             group_by,
@@ -516,7 +517,7 @@ impl AnalyticsServer {
 
     /// Filter rows in a dataset based on a condition.
     #[tool(
-        description = "Filter rows in a dataset based on a column condition. Supports operators: 'eq', 'ne', 'gt', 'ge', 'lt', 'le', 'contains', 'starts_with', 'ends_with'. The value is parsed based on the column type."
+        description = "Filter rows in a dataset based on a column condition. Supports operators: 'eq', 'ne', 'gt', 'ge', 'lt', 'le', 'contains', 'not_contains', 'starts_with', 'ends_with', 'regex', 'not_regex' with one `value`, and 'in' / 'not_in' with a list of `values` (keep or drop several values in one call). Values are parsed based on the column type."
     )]
     pub async fn munge_filter(
         &self,
@@ -526,7 +527,31 @@ impl AnalyticsServer {
 
         let dataset = crate::get_dataset!(datasets, &request.dataset);
 
-        let result = match filter(dataset, &request.column, &request.op, &request.value) {
+        let list_op = match request.op.trim().to_ascii_lowercase().as_str() {
+            "in" | "%in%" => Some(false),
+            "not_in" | "notin" | "not in" | "!in" => Some(true),
+            _ => None,
+        };
+        let filtered = match (list_op, &request.value, &request.values) {
+            (Some(negate), None, Some(values)) => {
+                let values: Vec<&str> = values.iter().map(String::as_str).collect();
+                filter_in(dataset, &request.column, &values, negate)
+            }
+            (Some(_), _, _) => {
+                return Ok(CallToolResult::error(vec![Content::text(format!(
+                    "Filter failed: op '{}' takes the list `values` (e.g. \"values\": [\"a\", \"b\"]) and no `value`.",
+                    request.op
+                ))]));
+            }
+            (None, Some(value), None) => filter(dataset, &request.column, &request.op, value),
+            (None, _, _) => {
+                return Ok(CallToolResult::error(vec![Content::text(format!(
+                    "Filter failed: op '{}' takes one `value` and no `values`; use op 'in' or 'not_in' for a list.",
+                    request.op
+                ))]));
+            }
+        };
+        let result = match filtered {
             Ok(ds) => ds,
             Err(e) => {
                 return Ok(CallToolResult::error(vec![Content::text(format!(
@@ -3529,6 +3554,41 @@ mod tests {
             RawContent::Text(t) => t.text.clone(),
             _ => String::new(),
         }
+    }
+
+    #[test]
+    fn munge_filter_in_and_not_in_take_a_list_of_values() {
+        let df = df!("c" => ["ok", "slow", "good service, thanks", "fine", "ok"]).unwrap();
+        let server = server_with(vec![("d", df)]);
+        let filtered = |args: serde_json::Value| {
+            let r = run(
+                Limits::off(),
+                server.munge_filter(Parameters(serde_json::from_value(args).unwrap())),
+            );
+            (r.is_error, text(&r))
+        };
+        let (err, t) = filtered(
+            serde_json::json!({"dataset": "d", "column": "c", "op": "not_in",
+            "values": ["ok", "slow", "fine"], "result_name": "rest"}),
+        );
+        assert_eq!(err, Some(false), "{t}");
+        assert!(t.contains("'rest' (1 rows"), "{t}");
+        let (err, t) = filtered(
+            serde_json::json!({"dataset": "d", "column": "c", "op": "IN",
+            "values": ["ok", "fine"], "result_name": "std"}),
+        );
+        assert_eq!(err, Some(false), "{t}");
+        assert!(t.contains("'std' (3 rows"), "{t}");
+        // A list operator needs `values`; the others need `value`.
+        let (err, t) =
+            filtered(serde_json::json!({"dataset": "d", "column": "c", "op": "in", "value": "ok"}));
+        assert_eq!(err, Some(true));
+        assert!(t.contains("`values`"), "{t}");
+        let (err, t) = filtered(
+            serde_json::json!({"dataset": "d", "column": "c", "op": "eq", "values": ["ok"]}),
+        );
+        assert_eq!(err, Some(true));
+        assert!(t.contains("`value`"), "{t}");
     }
 
     fn hosted_with(o: &str) -> Limits {

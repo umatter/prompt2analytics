@@ -127,11 +127,11 @@ opt-level = 1
 
 ## Project Overview
 
-prompt2analytics is a Rust workspace (edition 2024, requires Rust 1.95+) exposing its econometrics, statistics, ML and visualization methods as 272 MCP tools (265 without the `database` feature) and through the `p2a` CLI, in these crates:
+prompt2analytics is a Rust workspace (edition 2024, requires Rust 1.95+) exposing its econometrics, statistics, ML and visualization methods as 273 MCP tools (266 without the `database` feature) and through the `p2a` CLI, in these crates:
 
 - **p2a-core**: Core analytics library (all algorithms)
 - **p2a-cli**: Command-line interface (`p2a` binary) with session recording, script export, and JSON output
-- **p2a-mcp**: MCP server exposing 272 tools with LLM integration, plus an HTTP API documented in `API_ENDPOINTS.md`
+- **p2a-mcp**: MCP server exposing 273 tools with LLM integration, plus an HTTP API documented in `API_ENDPOINTS.md`
 - **p2a-chat**: Lightweight terminal REPL that speaks to a running `p2a-mcp` HTTP server (no direct p2a-core dependency). Reach for it when you want to exercise the MCP tool-call path end-to-end from a shell without the Dioxus UI.
 - **p2a-dioxus**: Cross-platform GUI (web via WASM, desktop via native)
 - **p2a-validation**: test-only crate (`publish = false`) that loads the R reference cases in `validation/expected/*.json` and compares values (`Case`, `Check`, `Tol`); a dev-dependency of p2a-core, p2a-cli and p2a-mcp; its tests also hold the source guards `na_guard` and `numeric_guard`.
@@ -657,7 +657,7 @@ with a `Default` never breaks other crates.
 
 ### Module Organization
 
-The MCP server exposes 272 tools organized into modular handler files. For the HTTP API surface (sessions, datasets, tools, LLM chat, SSE streaming, conversation persistence), see `API_ENDPOINTS.md` at the repo root — that is the authoritative reference.
+The MCP server exposes 273 tools organized into modular handler files. For the HTTP API surface (sessions, datasets, tools, LLM chat, SSE streaming, conversation persistence), see `API_ENDPOINTS.md` at the repo root — that is the authoritative reference.
 
 ```
 crates/p2a-mcp/src/
@@ -812,9 +812,16 @@ routed tool by keyword and read its parameters and input schema. Their registry 
 from the router plus one hand-kept `CATEGORY_TABLE` row per tool (category, related tools, R equivalent); the
 registry tests fail when a routed tool has no row or a row names no routed tool, so a new handler needs its row.
 The server's own LLM chat does not offer these meta-tools (they are in `llm::INTERNAL_TOOLS`, which the
-chat loop also refuses). The chat model gets the curated `TIER1_TOOLS` subset of `llm/tools.rs`, which stays under
-the 128-tool request cap of most LLM APIs; a registered tool outside the subset still runs when the model names
-it. A tool the chat model should see must be added to `TIER1_TOOLS`.
+chat loop also refuses). What the chat model is offered depends on `P2A_LLM_TOOLS` (`config::LlmToolMode`). In
+`index` mode (the default, `llm/tool_index.rs`) it gets the `CORE_TOOLS` with full schemas, two chat-only tools,
+`p2a_help` (a tool's parameters, or the tools matching a query) and `p2a_run` (any tool by name), and a generated
+one-line index of every other non-internal tool in the system prompt, before the dataset block; the tool loop
+unwraps `p2a_run` into the named tool before loop detection, so events, DB rows, audit entries and loop limits
+carry real names (an array parameter the model sent as JSON text, `"[1, 2]"`, is parsed back into an array
+there, as no provider checks a `p2a_run` call's schema: `tool_index::coerce_array_text`), and
+`tool_loop::for_provider` shows the provider its own call shape again. A new tool is in the index automatically. In `tier1` mode (the paper's evaluation setup) it gets the curated `TIER1_TOOLS` subset of
+`llm/tools.rs`, under the 128-tool request cap of most LLM APIs. In both modes a registered non-internal tool runs
+when the model names it.
 
 ### Database Layer (SurrealDB)
 
@@ -1036,11 +1043,11 @@ Changing any of these silently changes or breaks a paper exhibit; check the pape
 | This repo | Paper consumer | What breaks |
 |---|---|---|
 | `bench_utils.rs` JSON schema and method names emitted by `comprehensive_benchmarks`, `unified_benchmarks`, `benchmark_n10000` | `performance/results/rust_*.json` → `merge_results.R` (name normalization across R/Rust) | Renaming a benchmark or a JSON field drops the method from the speed/memory comparison |
-| MCP **tool names** (272 handlers) | `paper/code/e2e_eval/test_cases.json` expects exact names for the 96 single-turn prompts (`regression_ols`, `panel_fixed_effects`, `rd_estimate`, `ts_arima_fit`, ...); `rescore.py` scores them with an alias table | Renaming a tool turns every single-turn prompt targeting it into a scored miss. Multi-turn (MT1–MT8) scoring only checks that *some* tool was called, so names there are documentation |
+| MCP **tool names** (273 handlers) | `paper/code/e2e_eval/test_cases.json` expects exact names for the 96 single-turn prompts (`regression_ols`, `panel_fixed_effects`, `rd_estimate`, `ts_arima_fit`, ...); `rescore.py` scores them with an alias table | Renaming a tool turns every single-turn prompt targeting it into a scored miss. Multi-turn (MT1–MT8) scoring only checks that *some* tool was called, so names there are documentation |
 | HTTP API contract in `API_ENDPOINTS.md` (`/api/sessions`, `/api/tools/load_dataset`, `/api/llm/chat/stream`, `/health`) | `run_evaluation.py` (backend URL from `P2A_BASE_URL`, default `localhost:8081`, the Dioxus dev-proxy port used for the paper runs) | Endpoint or SSE event changes break the eval harness |
 | `p2a` **text output format** for `data describe`, `data head`, `reg ols` (text and `-F json`), `panel fe`, `panel re`, `panel hausman`, `panel hdfe`, diagnostics | No paper exhibit includes `p2a` text output any more: the CLI captures moved to the paper repo's untracked `paper/archive/` (paper commit `0b849be`) and no section includes them. The golden copies (`crates/p2a-cli/tests/golden/cli_*.txt`) still pin the output | An output change fails the exhibit tests (`p2a-cli::exhibits::test_validate_cli_*`); update the goldens with `P2A_UPDATE_GOLDEN=1` only after their R checks pass |
 | `validation/datasets/` (Grunfeld etc.) | `paper/code/rust_validation/scripts/run_validation.sh` (copies `grunfeld.csv` and `longley.csv`), `paper/code/validate_examples.sh`, several R benchmark DGPs | Moving a dataset breaks `make rust-validation` |
-| The LLM system prompt and dataset-context format (`llm/context.rs`, `llm/tools.rs`) | e2e evaluation accuracy (`run_evaluation.py` results) | Tier 0 bounded and delimited the dataset block (JSON-quoted names and values, byte and column caps); Tier 4 dropped the tool listing from the system prompt, reports "% missing" (null or NaN) in the dataset block, sends tool errors to the model as errors and adds `status` to the SSE `tool_end` event and `code` to `error`. In 0.7.3 the prompt also ends with a language rule and asks the model to say so, not substitute silently, when the requested method or variable roles cannot run, and the tool loop sends each round's results with a note quoting the question (`tool_loop::language_note`). From 0.7.4 both make English the default: the note asks for another language only when the question is plainly written in it (`is_plainly_other_language`), because models asked for "the language of the question" guessed Spanish from dataset and column names. Re-running the evaluation against a newer `SOFTWARE_VERSION` can shift the accuracy numbers. Tool names are unchanged |
+| The LLM system prompt and dataset-context format (`llm/context.rs`, `llm/tools.rs`) | e2e evaluation accuracy (`run_evaluation.py` results) | Tier 0 bounded and delimited the dataset block (JSON-quoted names and values, byte and column caps); Tier 4 dropped the tool listing from the system prompt, reports "% missing" (null or NaN) in the dataset block, sends tool errors to the model as errors and adds `status` to the SSE `tool_end` event and `code` to `error`. In 0.7.3 the prompt also ends with a language rule and asks the model to say so, not substitute silently, when the requested method or variable roles cannot run, and the tool loop sends each round's results with a note quoting the question (`tool_loop::language_note`). From 0.7.4 both make English the default: the note asks for another language only when the question is plainly written in it (`is_plainly_other_language`), because models asked for "the language of the question" guessed Spanish from dataset and column names. From 0.8.0 the chat defaults to the tool index (`P2A_LLM_TOOLS=index`: core tools, `p2a_help`, `p2a_run`, the index in the prompt); `P2A_LLM_TOOLS=tier1` gives the earlier tool list and prompt for reproducing the evaluation. Re-running the evaluation against a newer `SOFTWARE_VERSION` can shift the accuracy numbers. Tool names are unchanged |
 | `validation/expected/*.json`, `validation/methods/*.json` | the paper's validation claims (supplementary appendix "numerical validation", introduction footnote, discussion) | A changed reference value or registry entry changes what the paper may claim as R-pinned |
 | Counts and claims stated as prose in `paper/sections/*.tex`: "over 200 methods", test-function and validation-test counts, ~62% line coverage, version, Rust version, and the description of what CI runs | none (hand-written) | They drift silently; re-derive them when re-pinning `SOFTWARE_VERSION`, and re-derive validation counts from the generated `validation/VALIDATION_STATUS.md` |
 
@@ -1265,7 +1272,7 @@ let df = df! {
 
 **MCP Server:**
 - `crates/p2a-mcp/src/server.rs` - AnalyticsServer struct and router composition
-- `crates/p2a-mcp/src/tools/handlers/` - Tool implementations (272 tools across 17 modules)
+- `crates/p2a-mcp/src/tools/handlers/` - Tool implementations (273 tools across 17 modules)
 - `crates/p2a-mcp/src/tools/requests/` - Request type definitions
 - `crates/p2a-mcp/src/exec.rs` - Tool governor: slots, deadlines, memory admission, quotas, error codes
 - `crates/p2a-mcp/src/tools/limits/` - Request-limit catalogue (`Limits`, `PARAM_RULES`, `ROW_RULES`)

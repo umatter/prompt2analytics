@@ -82,10 +82,13 @@ pub struct OnewayTestResult {
 pub fn oneway_test(groups: &[(String, Vec<f64>)], var_equal: bool) -> EconResult<OnewayTestResult> {
     // Need at least 2 groups
     if groups.len() < 2 {
-        return Err(EconError::InsufficientData {
-            required: 2,
-            provided: groups.len(),
-            context: "oneway.test requires at least 2 groups".to_string(),
+        return Err(EconError::InvalidSpecification {
+            message: format!(
+                "oneway.test needs at least 2 groups, got {}: the grouping variable has {} level(s) \
+                 in the rows used",
+                groups.len(),
+                groups.len()
+            ),
         });
     }
 
@@ -492,8 +495,9 @@ mod tests {
         // Should require at least 2 groups
         let groups = vec![("A".to_string(), vec![1.0, 2.0, 3.0])];
 
-        let result = oneway_test(&groups, false);
-        assert!(result.is_err());
+        let err = oneway_test(&groups, false).unwrap_err().to_string();
+        assert!(err.contains("at least 2 groups, got 1"), "{err}");
+        assert!(!err.contains("observations"), "{err}");
 
         // Should require at least 2 observations per group
         let groups = vec![
