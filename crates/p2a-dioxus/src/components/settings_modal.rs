@@ -722,7 +722,10 @@ pub fn SettingsModal(props: SettingsModalProps) -> Element {
                                         r#type: "text",
                                         list: "p2a-model-options",
                                         value: "{local_model}",
-                                        oninput: move |evt| local_model.set(evt.value().clone())
+                                        oninput: move |evt| local_model.set(evt.value().clone()),
+                                        // Some browsers report a suggestion picked from the
+                                        // datalist with a `change` event only.
+                                        onchange: move |evt| local_model.set(evt.value().clone())
                                     }
                                     button {
                                         class: "k-btn whitespace-nowrap",
