@@ -299,6 +299,27 @@ pub struct CoefficientPlotRequest {
     pub horizontal: Option<bool>,
 }
 
+/// Request to generate a balance (love) plot.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BalancePlotRequest {
+    /// Name/ID of the balance table
+    #[schemars(
+        description = "Name of the balance table propensity_matching saved (named in its reply, '<matched sample>_balance')."
+    )]
+    pub dataset: String,
+
+    /// Balance threshold (optional, default 0.1)
+    #[schemars(
+        description = "Threshold for the absolute standardized mean difference, drawn as dashed lines at plus and minus its value (default 0.1)."
+    )]
+    pub threshold: Option<f64>,
+
+    /// Chart title (optional)
+    #[schemars(description = "Optional title for the chart.")]
+    pub title: Option<String>,
+}
+
 /// Request to generate an IRF (Impulse Response Function) plot.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

@@ -927,6 +927,11 @@ pub static PARAM_RULES: &[ParamRule] = {
         ),
         p("viz_dendrogram", "labels", ArrayLen(ArrayLength)),
         p(
+            "viz_balance",
+            "threshold",
+            Exempt("reference line on the plot; costs nothing"),
+        ),
+        p(
             "viz_dendrogram",
             "linkage_matrix[][]",
             Exempt(

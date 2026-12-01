@@ -1155,7 +1155,11 @@ async fn test_validate_mcp_propensity_matching() {
         ),
     )
     .await;
-    assert!(tf.starts_with(&full.to_string()), "{tf}");
+    // the reply leads with the saved datasets and the next calls, then the result as printed
+    assert!(
+        tf.starts_with("Matched sample saved as 'fm'") && tf.contains(&full.to_string()),
+        "{tf}"
+    );
     let cem = match_it_with(
         &ds,
         "treat",
@@ -1176,7 +1180,7 @@ async fn test_validate_mcp_propensity_matching() {
     )
     .await;
     assert!(
-        tc.starts_with(&cem.to_string()) && tc.contains("Sturges bins"),
+        tc.contains(&cem.to_string()) && tc.contains("Sturges bins"),
         "{tc}"
     );
     assert!(

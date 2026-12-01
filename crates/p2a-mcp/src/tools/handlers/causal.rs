@@ -317,6 +317,82 @@ fn format_diagnostic_warnings(report: &p2a_core::diagnostics::IdentificationRepo
     output
 }
 
+/// Columns of the balance table `propensity_matching` saves, in order.
+pub(crate) const BALANCE_TABLE_COLUMNS: [&str; 7] = [
+    "covariate",
+    "smd_before",
+    "smd_after",
+    "var_ratio_before",
+    "var_ratio_after",
+    "ecdf_max_before",
+    "ecdf_max_after",
+];
+
+/// Whether `ds` is a balance table as `propensity_matching` saves it (exactly its columns).
+pub(crate) fn is_balance_table(ds: &p2a_core::Dataset) -> bool {
+    let names = ds.df().get_column_names();
+    names.len() == BALANCE_TABLE_COLUMNS.len()
+        && names
+            .iter()
+            .zip(BALANCE_TABLE_COLUMNS)
+            .all(|(n, want)| n.as_str() == want)
+}
+
+/// The balance before and after matching, one row per covariate as printed (level
+/// indicators included); a statistic that does not exist (a binary covariate's variance
+/// ratio) stays NaN.
+pub(crate) fn balance_table(result: &MatchResult) -> Result<p2a_core::Dataset, String> {
+    use p2a_core::polars::prelude::{DataFrame, NamedFrom, Series};
+    let before = &result.balance_before.covariates;
+    let after = &result.balance_after.covariates;
+    if before.len() != after.len() || before.iter().zip(after).any(|(b, a)| b.name != a.name) {
+        return Err("the balance tables before and after matching differ in covariates".into());
+    }
+    let col = |name: &str, v: Vec<f64>| Series::new(name.into(), v).into();
+    let df = DataFrame::new(vec![
+        Series::new(
+            "covariate".into(),
+            before.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),
+        )
+        .into(),
+        col("smd_before", before.iter().map(|b| b.std_diff).collect()),
+        col("smd_after", after.iter().map(|b| b.std_diff).collect()),
+        col(
+            "var_ratio_before",
+            before.iter().map(|b| b.var_ratio).collect(),
+        ),
+        col(
+            "var_ratio_after",
+            after.iter().map(|b| b.var_ratio).collect(),
+        ),
+        col(
+            "ecdf_max_before",
+            before.iter().map(|b| b.ecdf_max).collect(),
+        ),
+        col("ecdf_max_after", after.iter().map(|b| b.ecdf_max).collect()),
+    ])
+    .map_err(|e| e.to_string())?;
+    Ok(p2a_core::Dataset::new(df))
+}
+
+/// The matching reply's line naming the call that plots the saved balance table, or, when
+/// the chat does not offer viz_balance (`plot` false), the call that shows its `rows` rows.
+pub(crate) fn balance_call_line(table: &str, rows: usize, plot: bool) -> String {
+    if plot {
+        format!(
+            "Balance table saved as '{table}'. To show the balance as a plot, run \
+             viz_balance(dataset = '{table}'), which draws each covariate's standardized mean \
+             difference before and after matching."
+        )
+    } else {
+        format!(
+            "Balance table saved as '{table}'. To show the balance, run \
+             head_dataset(dataset = '{table}', n = {rows}): each covariate's standardized mean \
+             difference before (smd_before) and after (smd_after) matching."
+        )
+    }
+}
+
 /// The matching reply's last line: the call that estimates the effect on the matched sample.
 pub(crate) fn effect_call_line(name: &str, treatment: &str) -> String {
     format!(
@@ -1221,7 +1297,7 @@ impl AnalyticsServer {
 
     /// Run propensity score matching (MatchIt) for causal inference.
     #[tool(
-        description = "Match treated and control units as R's MatchIt::matchit: 'nearest' (default; PS by logit or probit glm, or Mahalanobis/Euclidean distance; m.order, ratio, caliper, replacement), optimal 'full' matching (optmatch::fullmatch; refused above 1e7 treated-control pairs, optmatch's default maximum problem size), 'cem' (Sturges bins; one-sided strata are left unmatched with a warning) or 'subclass'. Text covariates are expanded into level indicators as MatchIt does. Returns the summary.matchit balance tables before and after matching (standardized mean differences, variance ratios, eCDF mean and max), sample sizes and effective sample sizes, and registers the matched sample (MatchIt::match.data: distance, weights, subclass) under output_name for weighted outcome analyses: estimate the effect with regression_ols on it with weights = 'weights', as MatchIt recommends. Options the chosen method does not use are ignored with a warning, as MatchIt. For direct effect estimation by reweighting, use treatment_ipw."
+        description = "Match treated and control units as R's MatchIt::matchit: 'nearest' (default; PS by logit or probit glm, or Mahalanobis/Euclidean distance; m.order, ratio, caliper, replacement), optimal 'full' matching (optmatch::fullmatch; refused above 1e7 treated-control pairs, optmatch's default maximum problem size), 'cem' (Sturges bins; one-sided strata are left unmatched with a warning) or 'subclass'. Text covariates are expanded into level indicators as MatchIt does. Returns the summary.matchit balance tables before and after matching (standardized mean differences, variance ratios, eCDF mean and max), sample sizes and effective sample sizes, and registers the matched sample (MatchIt::match.data: distance, weights, subclass) under output_name for weighted outcome analyses: estimate the effect with regression_ols on it with weights = 'weights', as MatchIt recommends. The balance table is also saved, as '<output_name>_balance', which viz_balance plots. Options the chosen method does not use are ignored with a warning, as MatchIt. For direct effect estimation by reweighting, use treatment_ipw."
     )]
     pub async fn propensity_matching(
         &self,
@@ -1331,31 +1407,48 @@ impl AnalyticsServer {
         let sample = tool_try!(matched_sample(dataset, &result));
         drop(datasets);
         let k = sample.df().height();
-        // Another dataset under the output name is replaced; the reply says so.
-        let replaced = self
-            .datasets
-            .write()
-            .await
-            .insert(name.clone(), sample)
-            .is_some();
+        let balance = tool_try!(balance_table(&result));
+        let balance_rows = balance.df().height();
+        // Another dataset under the output name is replaced; the reply says so. The balance
+        // table replaces only an earlier balance table of its name.
+        let (replaced, balance_name) = {
+            let mut datasets = self.datasets.write().await;
+            let replaced = datasets.insert(name.clone(), sample).is_some();
+            let balance_name = crate::tools::handlers::regression::save_table(
+                &mut datasets,
+                &format!("{name}_balance"),
+                balance,
+                is_balance_table,
+            );
+            (replaced, balance_name)
+        };
 
-        let mut output = result.to_string();
-        let diag_report = matching_diagnostics(&result);
-        output.push_str(&format_diagnostic_warnings(&diag_report));
-        crate::tools::common::append_notes(&mut output, None, &warnings);
+        // The saved datasets and the calls to run next come first: a later turn shows the
+        // model only the first 2,000 bytes of this reply.
         let added = if result.propensity_scores.is_some() {
             "distance, weights, subclass"
         } else {
             "weights, subclass"
         };
-        output.push_str(&format!(
-            "\nMatched sample saved as '{name}': {k} of {n} rows (units with positive weight, as MatchIt::match.data); added columns: {added}"
-        ));
+        let mut output = format!(
+            "Matched sample saved as '{name}': {k} of {n} rows (units with positive weight, as MatchIt::match.data); added columns: {added}"
+        );
         if replaced {
             output.push_str(&format!(" (replacing the existing dataset '{name}')"));
         }
         output.push('\n');
+        output.push_str(&balance_call_line(
+            &balance_name,
+            balance_rows,
+            self.chat_offers("viz_balance"),
+        ));
+        output.push('\n');
         output.push_str(&effect_call_line(&name, &request.treatment));
+        output.push_str("\n\n");
+        output.push_str(&result.to_string());
+        let diag_report = matching_diagnostics(&result);
+        output.push_str(&format_diagnostic_warnings(&diag_report));
+        crate::tools::common::append_notes(&mut output, None, &warnings);
         Ok(CallToolResult::success(vec![Content::text(output)]))
     }
 
@@ -3164,6 +3257,201 @@ mod tests {
         assert_eq!(req.weights.as_deref(), Some("weights"));
         assert!(line.contains("<outcome>"), "{line}");
     }
+    /// The balance line names a call viz_balance accepts.
+    #[test]
+    fn the_matching_reply_names_a_viz_balance_call() {
+        let line = super::balance_call_line("lalonde_matched_balance", 9, true);
+        let start = line.find("viz_balance(").expect(&line) + "viz_balance(".len();
+        let inner = &line[start..start + line[start..].find(')').expect(&line)];
+        let mut args = serde_json::Map::new();
+        for pair in inner.split(", ") {
+            let (k, v) = pair.split_once(" = ").expect(inner);
+            args.insert(
+                k.trim().to_string(),
+                serde_json::json!(v.trim().trim_matches('\'')),
+            );
+        }
+        let req: crate::tools::requests::viz::BalancePlotRequest =
+            serde_json::from_value(serde_json::Value::Object(args)).expect(&line);
+        assert_eq!(req.dataset, "lalonde_matched_balance");
+    }
+
+    fn lalonde() -> DataFrame {
+        p2a_core::data::DataLoader::load_csv(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/examples/lalonde.csv"
+        ))
+        .unwrap()
+    }
+
+    const LALONDE_COVARIATES: [&str; 7] =
+        ["age", "educ", "race", "married", "nodegree", "re74", "re75"];
+
+    fn match_lalonde(server: &AnalyticsServer, rt: &tokio::runtime::Runtime) -> CallToolResult {
+        rt.block_on(
+            server.propensity_matching(Parameters(
+                serde_json::from_value(json!({
+                    "dataset": "lalonde", "treatment": "treat", "covariates": LALONDE_COVARIATES
+                }))
+                .unwrap(),
+            )),
+        )
+        .unwrap()
+    }
+
+    /// The balance table holds the result's before and after statistics, one row per covariate
+    /// (level indicators included), in the printed order.
+    #[test]
+    fn the_balance_table_holds_the_results_statistics() {
+        use p2a_core::econometrics::matching::match_it;
+        let ds = p2a_core::Dataset::new(lalonde());
+        let result = match_it(
+            &ds,
+            "treat",
+            &LALONDE_COVARIATES,
+            MatchMethod::NearestNeighbor {
+                ratio: 1,
+                caliper: None,
+                replace: false,
+            },
+            None,
+        )
+        .unwrap();
+        let table = super::balance_table(&result).unwrap();
+        assert!(super::is_balance_table(&table));
+        let df = table.df();
+        let col = |c: &str| -> Vec<f64> {
+            df.column(c)
+                .unwrap()
+                .f64()
+                .unwrap()
+                .into_iter()
+                .map(|v| v.unwrap_or(f64::NAN))
+                .collect()
+        };
+        let names: Vec<String> = df
+            .column("covariate")
+            .unwrap()
+            .str()
+            .unwrap()
+            .into_iter()
+            .map(|v| v.unwrap().to_string())
+            .collect();
+        let before = &result.balance_before.covariates;
+        let after = &result.balance_after.covariates;
+        assert_eq!(
+            names,
+            before.iter().map(|b| b.name.clone()).collect::<Vec<_>>()
+        );
+        let same = |got: Vec<f64>, want: Vec<f64>| {
+            assert_eq!(got.len(), want.len());
+            for (g, w) in got.iter().zip(&want) {
+                assert!(g == w || (g.is_nan() && w.is_nan()), "{g} vs {w}");
+            }
+        };
+        same(
+            col("smd_before"),
+            before.iter().map(|b| b.std_diff).collect(),
+        );
+        same(col("smd_after"), after.iter().map(|b| b.std_diff).collect());
+        same(
+            col("var_ratio_before"),
+            before.iter().map(|b| b.var_ratio).collect(),
+        );
+        same(
+            col("var_ratio_after"),
+            after.iter().map(|b| b.var_ratio).collect(),
+        );
+        same(
+            col("ecdf_max_before"),
+            before.iter().map(|b| b.ecdf_max).collect(),
+        );
+        same(
+            col("ecdf_max_after"),
+            after.iter().map(|b| b.ecdf_max).collect(),
+        );
+    }
+
+    /// Matching saves its balance table next to the matched sample and names the plot call;
+    /// a second run replaces it under the same name.
+    #[test]
+    fn matching_saves_its_balance_table() {
+        let (rt, server) = server_with(vec![("lalonde", lalonde())]);
+        for _ in 0..2 {
+            let r = match_lalonde(&server, &rt);
+            assert_ne!(r.is_error, Some(true), "{}", text(&r));
+            assert!(
+                text(&r).contains("viz_balance(dataset = 'lalonde_matched_balance')"),
+                "{}",
+                text(&r)
+            );
+        }
+        let map = rt.block_on(server.datasets.read());
+        assert!(super::is_balance_table(&map["lalonde_matched_balance"]));
+        assert!(!map.contains_key("lalonde_matched_balance_2"));
+    }
+
+    /// The tier1 chat does not offer viz_balance, so there the reply names the call that shows
+    /// the balance table instead of one the model cannot make.
+    #[cfg(feature = "llm")]
+    #[test]
+    fn in_tier1_mode_the_matching_reply_shows_the_balance_table() {
+        let (rt, server) = server_with(vec![("lalonde", lalonde())]);
+        let server = server.with_llm_tool_mode(crate::config::LlmToolMode::Tier1);
+        let r = match_lalonde(&server, &rt);
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        let rows = rt.block_on(server.datasets.read())["lalonde_matched_balance"]
+            .df()
+            .height();
+        let want = format!("head_dataset(dataset = 'lalonde_matched_balance', n = {rows})");
+        assert!(text(&r).contains(&want), "{}", text(&r));
+        assert!(!text(&r).contains("viz_balance("), "{}", text(&r));
+    }
+
+    /// Later turns see only the first 2,000 bytes of an earlier tool result, so the saved
+    /// datasets and the calls to run next come first in the matching reply.
+    #[cfg(feature = "llm")]
+    #[test]
+    fn the_matching_reply_names_its_tables_and_next_calls_up_front() {
+        let (rt, server) = server_with(vec![("lalonde", lalonde())]);
+        let r = match_lalonde(&server, &rt);
+        let full = text(&r);
+        assert!(full.len() > 2_000, "{}", full.len());
+        let seen = crate::llm::truncate_tool_result(&full, 2_000);
+        for want in [
+            "Matched sample saved as 'lalonde_matched'",
+            "viz_balance(dataset = 'lalonde_matched_balance')",
+            "regression_ols(dataset = 'lalonde_matched'",
+        ] {
+            assert!(
+                seen.contains(want),
+                "{want} not in the first 2,000 bytes:\n{seen}"
+            );
+        }
+    }
+
+    /// A dataset that merely has the balance table's name is kept; the table goes next to it.
+    #[test]
+    fn matching_never_overwrites_a_dataset_named_like_its_balance_table() {
+        let mine = DataFrame::new(vec![Series::new("x".into(), [1.0, 2.0]).into()]).unwrap();
+        let (rt, server) = server_with(vec![
+            ("lalonde", lalonde()),
+            ("lalonde_matched_balance", mine),
+        ]);
+        let r = match_lalonde(&server, &rt);
+        assert!(
+            text(&r).contains("viz_balance(dataset = 'lalonde_matched_balance_2')"),
+            "{}",
+            text(&r)
+        );
+        let map = rt.block_on(server.datasets.read());
+        assert_eq!(
+            map["lalonde_matched_balance"].df().get_column_names(),
+            ["x"]
+        );
+        assert!(super::is_balance_table(&map["lalonde_matched_balance_2"]));
+    }
+
     use crate::tools::common::test_support::{server_with, text};
     use p2a_core::polars::prelude::{DataFrame, DataType, NamedFrom, Series};
     use p2a_validation::Case;

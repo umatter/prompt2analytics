@@ -21,7 +21,8 @@ pub const P2A_RUN: &str = "p2a_run";
 
 /// Tools sent with their full schemas in index mode: the tools the paper's evaluation prompts
 /// expect most, data management and the common plots (with viz_coefficient, which the replies of
-/// regression_ols and the panel models name for their saved coefficient tables).
+/// regression_ols and the panel models name for their saved coefficient tables, and viz_balance,
+/// which the propensity_matching reply names for its saved balance table).
 pub const CORE_TOOLS: &[&str] = &[
     "load_dataset",
     "create_dataset",
@@ -55,6 +56,7 @@ pub const CORE_TOOLS: &[&str] = &[
     "viz_line",
     "viz_boxplot",
     "viz_coefficient",
+    "viz_balance",
 ];
 
 /// Most bytes the index may take in the system prompt (about 6,000 tokens).
@@ -364,6 +366,21 @@ mod tests {
             .filter(|n| line.contains(&format!("{n}(")))
             .collect();
         assert_eq!(named, ["viz_coefficient"], "{line}");
+        for n in named {
+            assert!(CORE_TOOLS.contains(&n), "{n}");
+        }
+    }
+
+    /// The plot the matching reply names is a core tool.
+    #[test]
+    fn the_balance_reply_names_a_core_tool() {
+        let line = crate::tools::handlers::causal::balance_call_line("m_balance", 3, true);
+        let named: Vec<&str> = registry()
+            .iter()
+            .map(|t| t.name.as_str())
+            .filter(|n| line.contains(&format!("{n}(")))
+            .collect();
+        assert_eq!(named, ["viz_balance"], "{line}");
         for n in named {
             assert!(CORE_TOOLS.contains(&n), "{n}");
         }

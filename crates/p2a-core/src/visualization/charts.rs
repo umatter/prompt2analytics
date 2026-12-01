@@ -1502,6 +1502,167 @@ pub fn coefficient_plot(
     })
 }
 
+/// Result of balance plot generation.
+pub struct BalancePlotResult {
+    /// Base64-encoded PNG image
+    pub image_base64: String,
+    /// Vector version of the image (SVG); None when it would be larger than
+    /// [`MAX_SVG_BYTES`](super::MAX_SVG_BYTES)
+    pub svg: Option<String>,
+    /// Number of covariates plotted
+    pub n_covariates: usize,
+    /// Covariates left out because an SMD is missing (NaN or infinite)
+    pub n_skipped: usize,
+}
+
+/// Generate a balance ("love") plot: one row per covariate, the standardized mean difference
+/// before matching (hollow) and after (filled), a line at zero and dashed lines at
+/// `±threshold`, as `cobalt::love.plot`. Rows with a non-finite SMD are left out and counted.
+///
+/// # Arguments
+/// * `names` - Covariate names, drawn top to bottom in this order
+/// * `before` - SMDs before matching
+/// * `after` - SMDs after matching
+/// * `threshold` - Balance threshold (finite and positive; 0.1 is the usual rule of thumb)
+/// * `config` - Chart configuration
+pub fn balance_plot(
+    names: &[String],
+    before: &[f64],
+    after: &[f64],
+    threshold: f64,
+    config: ChartConfig,
+) -> Result<BalancePlotResult, VisualizationError> {
+    if names.is_empty() {
+        return Err(VisualizationError::InvalidData(
+            "Empty data arrays".to_string(),
+        ));
+    }
+    if before.len() != names.len() || after.len() != names.len() {
+        return Err(VisualizationError::InvalidData(
+            "All arrays must have the same length".to_string(),
+        ));
+    }
+    if !(threshold.is_finite() && threshold > 0.0) {
+        return Err(VisualizationError::InvalidData(format!(
+            "threshold must be finite and positive, got {threshold}"
+        )));
+    }
+
+    let rows: Vec<(&String, f64, f64)> = names
+        .iter()
+        .zip(before.iter().zip(after))
+        .filter(|(_, (b, a))| b.is_finite() && a.is_finite())
+        .map(|(n, (b, a))| (n, *b, *a))
+        .collect();
+    if rows.is_empty() {
+        return Err(VisualizationError::InvalidData(
+            "No covariate has a finite standardized mean difference".to_string(),
+        ));
+    }
+    let n_skipped = names.len() - rows.len();
+
+    let lo = rows.iter().map(|r| r.1.min(r.2)).fold(-threshold, f64::min);
+    let hi = rows.iter().map(|r| r.1.max(r.2)).fold(threshold, f64::max);
+    let pad = (hi - lo) * 0.08;
+    let value_range = checked_axis_range(lo - pad, hi + pad, "x")?;
+    let n_rows = rows.len() as f64;
+    let row_range = checked_axis_range(-0.5, n_rows - 0.5, "y")?;
+    // The first covariate is drawn at the top.
+    let row_y = |i: usize| n_rows - 1.0 - i as f64;
+    let labels: Vec<String> = rows.iter().rev().map(|r| r.0.clone()).collect();
+
+    let mut buffer = rgb_buffer(config.width, config.height)?;
+    let mut recorder = SvgRecorder::new(config.width, config.height);
+    let plot_err = |e: &dyn std::fmt::Display| VisualizationError::PlottingError(e.to_string());
+
+    {
+        let root = FigureBackend::new(&mut buffer, &mut recorder, (config.width, config.height))
+            .into_drawing_area();
+        root.fill(&WHITE).map_err(|e| plot_err(&e))?;
+
+        let title = config.title.as_deref().unwrap_or("Covariate Balance");
+        let x_label = config
+            .x_label
+            .as_deref()
+            .unwrap_or("Standardized mean difference");
+        let caption = fitted_caption(title, config.width, config.title_font_size);
+        let mut chart = ChartBuilder::on(&root)
+            .caption(&caption.0, ("sans-serif", caption.1))
+            .margin(10)
+            .x_label_area_size(40)
+            .y_label_area_size(120)
+            .build_cartesian_2d(Axis::numbers(value_range), Axis::numbers(row_range))
+            .map_err(|e| plot_err(&e))?;
+
+        chart
+            .configure_mesh()
+            .x_desc(x_label)
+            .y_labels(labels.len())
+            .y_label_formatter(&|y| category_label(&labels, *y))
+            .draw()
+            .map_err(|e| plot_err(&e))?;
+
+        let grey = RGBColor(128, 128, 128);
+        chart
+            .draw_series(LineSeries::new(
+                vec![(0.0, -0.5), (0.0, n_rows - 0.5)],
+                grey.stroke_width(1),
+            ))
+            .map_err(|e| plot_err(&e))?;
+        for t in [-threshold, threshold] {
+            chart
+                .draw_series(DashedLineSeries::new(
+                    vec![(t, -0.5), (t, n_rows - 0.5)],
+                    6,
+                    4,
+                    grey.stroke_width(1),
+                ))
+                .map_err(|e| plot_err(&e))?;
+        }
+
+        let hollow = grey.stroke_width(2);
+        chart
+            .draw_series(
+                rows.iter()
+                    .enumerate()
+                    .map(|(i, r)| Circle::new((r.1, row_y(i)), 5, hollow)),
+            )
+            .map_err(|e| plot_err(&e))?
+            .label("Before matching")
+            .legend(move |(x, y)| Circle::new((x + 10, y), 5, hollow));
+        let filled = DEFAULT_SERIES_COLOR.filled();
+        chart
+            .draw_series(
+                rows.iter()
+                    .enumerate()
+                    .map(|(i, r)| Circle::new((r.2, row_y(i)), 5, filled)),
+            )
+            .map_err(|e| plot_err(&e))?
+            .label("After matching")
+            .legend(move |(x, y)| Circle::new((x + 10, y), 5, filled));
+
+        chart
+            .configure_series_labels()
+            .position(SeriesLabelPosition::UpperRight)
+            .background_style(WHITE.mix(0.8))
+            .border_style(BLACK)
+            .draw()
+            .map_err(|e| plot_err(&e))?;
+
+        root.present().map_err(|e| plot_err(&e))?;
+    }
+
+    let image_base64 = encode_rgb_to_png_base64(&buffer, config.width, config.height)?;
+    let svg = recorder.finish();
+
+    Ok(BalancePlotResult {
+        image_base64,
+        svg,
+        n_covariates: rows.len(),
+        n_skipped,
+    })
+}
+
 /// Result of IRF plot generation.
 pub struct IrfPlotResult {
     /// Base64-encoded PNG image
@@ -3018,6 +3179,78 @@ fn y_label_area<T: Copy + Into<f64>>(range: &std::ops::Range<T>, base: u32, tick
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn balance_names() -> Vec<String> {
+        ["age", "educ", "married"].map(String::from).to_vec()
+    }
+
+    /// One row per covariate, before and after, drawn as a PNG.
+    #[test]
+    fn balance_plot_draws_one_row_per_covariate() {
+        let r = balance_plot(
+            &balance_names(),
+            &[0.24, -0.04, -0.82],
+            &[0.03, 0.01, -0.05],
+            0.1,
+            ChartConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(r.n_covariates, 3);
+        assert_eq!(r.n_skipped, 0);
+        assert!(!r.image_base64.is_empty());
+    }
+
+    /// A covariate with a missing SMD (a constant column) is left out and counted.
+    #[test]
+    fn balance_plot_skips_nan_rows() {
+        let r = balance_plot(
+            &balance_names(),
+            &[0.24, -0.04, -0.82],
+            &[0.03, f64::NAN, -0.05],
+            0.1,
+            ChartConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(r.n_covariates, 2);
+        assert_eq!(r.n_skipped, 1);
+    }
+
+    /// Empty or mismatched input, and a threshold that is not finite and positive, are refused.
+    #[test]
+    fn balance_plot_refuses_bad_input() {
+        let names = balance_names();
+        let v = [0.1, 0.2, 0.3];
+        let bad = |r: Result<BalancePlotResult, VisualizationError>| {
+            matches!(r, Err(VisualizationError::InvalidData(_)))
+        };
+        assert!(bad(balance_plot(
+            &[],
+            &[],
+            &[],
+            0.1,
+            ChartConfig::default()
+        )));
+        assert!(bad(balance_plot(
+            &names,
+            &v[..2],
+            &v,
+            0.1,
+            ChartConfig::default()
+        )));
+        assert!(bad(balance_plot(
+            &names,
+            &[f64::NAN; 3],
+            &[f64::NAN; 3],
+            0.1,
+            ChartConfig::default()
+        )));
+        for t in [0.0, -0.1, f64::NAN, f64::INFINITY] {
+            assert!(
+                bad(balance_plot(&names, &v, &v, t, ChartConfig::default())),
+                "{t}"
+            );
+        }
+    }
 
     /// An RD plot chart draws; without binned means it is refused.
     #[test]

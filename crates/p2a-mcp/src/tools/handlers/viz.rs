@@ -11,6 +11,7 @@ use rmcp::{
 
 use crate::server::AnalyticsServer;
 use crate::tools::common::{append_missing_note, append_notes, chart_content, limit_refusal};
+use crate::tools::handlers::causal::is_balance_table;
 use crate::tools::handlers::data::format_significant;
 use crate::tools::handlers::regression::is_coefficient_table;
 use crate::tools::limits;
@@ -22,9 +23,9 @@ use p2a_core::{
     data::dates::as_date_column,
     polars::prelude::{DataFrame, DataType},
     visualization::{
-        Band, MAX_SCATTER_GROUPS, box_plot, coefficient_plot, correlation_heatmap, dendrogram,
-        event_study_plot, histogram, irf_plot, line_chart_with_band, residual_diagnostics,
-        scatter_plot_grouped,
+        Band, MAX_SCATTER_GROUPS, balance_plot, box_plot, coefficient_plot, correlation_heatmap,
+        dendrogram, event_study_plot, histogram, irf_plot, line_chart_with_band,
+        residual_diagnostics, scatter_plot_grouped,
     },
 };
 
@@ -216,15 +217,41 @@ fn text_axis_error(df: &DataFrame, name: &str) -> String {
     )
 }
 
-/// The refusal of a scatter, line or box plot of a saved coefficient table (one row per term),
-/// which none of them shows as a model; a boxplot of one value per term looks like a result.
-fn coefficient_table_refusal(dataset: &str, tool: &str) -> String {
-    format!(
-        "Dataset '{dataset}' is a saved coefficient table (one row per term), which {tool} cannot \
-         show as a coefficient plot. Do not repeat this call: plot it with \
-         viz_coefficient(dataset = '{dataset}'), which draws each term's estimate with its 95% \
-         confidence interval."
-    )
+/// The refusal of a scatter, line or box plot of a saved coefficient or balance table, which
+/// none of them shows as the plot it stands for; a boxplot of one value per row looks like a
+/// result. A balance table points to viz_balance, or, when the chat does not offer it
+/// (`balance_plot` false), to the call that shows the table. `None` for any other dataset.
+fn saved_table_refusal(
+    ds: &p2a_core::Dataset,
+    dataset: &str,
+    tool: &str,
+    balance_plot: bool,
+) -> Option<String> {
+    if is_coefficient_table(ds) {
+        Some(format!(
+            "Dataset '{dataset}' is a saved coefficient table (one row per term), which {tool} \
+             cannot show as a coefficient plot. Do not repeat this call: plot it with \
+             viz_coefficient(dataset = '{dataset}'), which draws each term's estimate with its \
+             95% confidence interval."
+        ))
+    } else if is_balance_table(ds) && !balance_plot {
+        let rows = ds.df().height();
+        Some(format!(
+            "Dataset '{dataset}' is a saved balance table (one row per covariate), which {tool} \
+             cannot show as a balance plot. Do not repeat this call: show the table with \
+             head_dataset(dataset = '{dataset}', n = {rows}) and report each covariate's \
+             standardized mean difference before (smd_before) and after (smd_after) matching."
+        ))
+    } else if is_balance_table(ds) {
+        Some(format!(
+            "Dataset '{dataset}' is a saved balance table (one row per covariate), which {tool} \
+             cannot show as a balance plot. Do not repeat this call: plot it with \
+             viz_balance(dataset = '{dataset}'), which draws each covariate's standardized mean \
+             difference before and after matching."
+        ))
+    } else {
+        None
+    }
 }
 
 /// Lines a chart can hold: the palette's six colours, solid and dashed.
@@ -619,12 +646,16 @@ impl AnalyticsServer {
             "viz_scatter",
         ) {
             Ok(p) => p,
-            Err(_) if is_coefficient_table(&dataset) => {
-                return Ok(CallToolResult::error(vec![Content::text(
-                    coefficient_table_refusal(&request.dataset, "viz_scatter"),
-                )]));
+            Err(e) => {
+                let msg = saved_table_refusal(
+                    &dataset,
+                    &request.dataset,
+                    "viz_scatter",
+                    self.chat_offers("viz_balance"),
+                )
+                .unwrap_or(e);
+                return Ok(CallToolResult::error(vec![Content::text(msg)]));
             }
-            Err(e) => return Ok(CallToolResult::error(vec![Content::text(e)])),
         };
         let x_values = plotted.values(&request.x_column);
         let y_values = plotted.values(&request.y_column);
@@ -722,12 +753,16 @@ impl AnalyticsServer {
                 &format!("viz_line series '{y_col_name}'"),
             ) {
                 Ok(p) => p,
-                Err(_) if is_coefficient_table(&dataset) => {
-                    return Ok(CallToolResult::error(vec![Content::text(
-                        coefficient_table_refusal(&request.dataset, "viz_line"),
-                    )]));
+                Err(e) => {
+                    let msg = saved_table_refusal(
+                        &dataset,
+                        &request.dataset,
+                        "viz_line",
+                        self.chat_offers("viz_balance"),
+                    )
+                    .unwrap_or(e);
+                    return Ok(CallToolResult::error(vec![Content::text(msg)]));
                 }
-                Err(e) => return Ok(CallToolResult::error(vec![Content::text(e)])),
             };
             x_dates = plotted.dates;
             series_names.push(y_col_name.clone());
@@ -864,10 +899,13 @@ impl AnalyticsServer {
             }
         };
 
-        if is_coefficient_table(&dataset) {
-            return Ok(CallToolResult::error(vec![Content::text(
-                coefficient_table_refusal(&request.dataset, "viz_boxplot"),
-            )]));
+        if let Some(msg) = saved_table_refusal(
+            &dataset,
+            &request.dataset,
+            "viz_boxplot",
+            self.chat_offers("viz_balance"),
+        ) {
+            return Ok(CallToolResult::error(vec![Content::text(msg)]));
         }
         let df = dataset.df();
 
@@ -1376,6 +1414,102 @@ impl AnalyticsServer {
             Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
                 "Failed to generate coefficient plot: {}",
                 e
+            ))])),
+        }
+    }
+
+    /// Generate a balance (love) plot from the table propensity_matching saves.
+    #[tool(
+        description = "Plot covariate balance after propensity_matching as a love plot (cobalt::love.plot): one row per covariate, its standardized mean difference before matching (hollow) and after (filled), with dashed lines at plus and minus the threshold (default 0.1). Pass the balance table matching saved (named in its reply, '<matched sample>_balance'). Covariates with a missing difference are left out and named."
+    )]
+    pub async fn viz_balance(
+        &self,
+        Parameters(request): Parameters<BalancePlotRequest>,
+    ) -> Result<CallToolResult, McpError> {
+        let threshold = request.threshold.unwrap_or(0.1);
+        if !(threshold.is_finite() && threshold > 0.0) {
+            return Ok(CallToolResult::error(vec![Content::text(format!(
+                "threshold must be finite and positive, got {threshold}"
+            ))]));
+        }
+        let dataset = self.datasets.read().await.get(&request.dataset).cloned();
+        let Some(dataset) = dataset else {
+            return Ok(CallToolResult::error(vec![Content::text(format!(
+                "Dataset '{}' not found",
+                request.dataset
+            ))]));
+        };
+        if !is_balance_table(&dataset) {
+            return Ok(CallToolResult::error(vec![Content::text(format!(
+                "Dataset '{}' is not a balance table. viz_balance plots the table \
+                 propensity_matching saves next to the matched sample, '<matched sample>_balance' \
+                 (named in its reply); run propensity_matching first if there is none.",
+                request.dataset
+            ))]));
+        }
+        let df = dataset.df();
+        let names: Vec<String> = match df.column("covariate").and_then(|c| c.str().cloned()) {
+            Ok(s) => s.into_iter().map(|v| v.unwrap_or("").to_string()).collect(),
+            Err(e) => return Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
+        };
+        let values = |name: &str| -> Result<Vec<f64>, String> {
+            let col = df
+                .column(name)
+                .and_then(|c| c.cast(&DataType::Float64))
+                .map_err(|e| e.to_string())?;
+            Ok(col
+                .f64()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .map(|v| v.unwrap_or(f64::NAN))
+                .collect())
+        };
+        let (before, after) = match (values("smd_before"), values("smd_after")) {
+            (Ok(b), Ok(a)) => (b, a),
+            (Err(e), _) | (_, Err(e)) => {
+                return Ok(CallToolResult::error(vec![Content::text(e)]));
+            }
+        };
+        let skipped: Vec<&str> = names
+            .iter()
+            .zip(before.iter().zip(&after))
+            .filter(|(_, (b, a))| !(b.is_finite() && a.is_finite()))
+            .map(|(n, _)| n.as_str())
+            .collect();
+        let plotted: Vec<(f64, f64)> = before
+            .iter()
+            .zip(&after)
+            .filter(|(b, a)| b.is_finite() && a.is_finite())
+            .map(|(b, a)| (*b, *a))
+            .collect();
+        let over = |pick: fn(&(f64, f64)) -> f64| {
+            plotted.iter().filter(|p| pick(p).abs() > threshold).count()
+        };
+        let (over_before, over_after) = (over(|p| p.0), over(|p| p.1));
+
+        let mut config = ChartConfig::default();
+        config.title = request.title;
+        match balance_plot(&names, &before, &after, threshold, config) {
+            Ok(result) => {
+                let n = result.n_covariates;
+                let mut description = format!(
+                    "Balance plot generated successfully.\nCovariates: {n}\nAbove the \
+                     threshold ({threshold}) in absolute standardized mean difference: before \
+                     matching: {over_before} of {n}; after matching: {over_after} of {n}."
+                );
+                if !skipped.is_empty() {
+                    description.push_str(&format!(
+                        "\nLeft out (no standardized mean difference): {}",
+                        crate::tools::common::echo_list(&skipped, ", ", 20)
+                    ));
+                }
+                Ok(CallToolResult::success(vec![
+                    Content::text(description),
+                    chart_content(result.image_base64, result.svg),
+                ]))
+            }
+            Err(e) => Ok(CallToolResult::error(vec![Content::text(format!(
+                "Failed to generate balance plot: {e}"
             ))])),
         }
     }
@@ -2433,6 +2567,141 @@ mod tests {
             )),
         );
         assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    }
+
+    /// A balance table as propensity_matching saves it.
+    fn balance_frame() -> DataFrame {
+        df!(
+            "covariate" => ["age", "educ", "married"],
+            "smd_before" => [-0.31, 0.06, -0.83],
+            "smd_after" => [0.04, -0.12, f64::NAN],
+            "var_ratio_before" => [0.44, 0.50, f64::NAN],
+            "var_ratio_after" => [0.75, 0.62, f64::NAN],
+            "ecdf_max_before" => [0.16, 0.13, 0.32],
+            "ecdf_max_after" => [0.08, 0.05, 0.02]
+        )
+        .unwrap()
+    }
+
+    fn balance(server: &AnalyticsServer, args: serde_json::Value) -> CallToolResult {
+        run(
+            Limits::off(),
+            server.viz_balance(Parameters(serde_json::from_value(args).unwrap())),
+        )
+    }
+
+    /// The love plot draws from the saved table and says what is over the threshold.
+    #[test]
+    fn viz_balance_plots_a_saved_balance_table() {
+        let server = server_with(vec![("m_balance", balance_frame())]);
+        let r = balance(&server, serde_json::json!({"dataset": "m_balance"}));
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        assert!(
+            r.content
+                .iter()
+                .any(|c| matches!(c.raw, RawContent::Image(_))),
+            "{}",
+            text(&r)
+        );
+        let t = text(&r);
+        assert!(t.contains("Covariates: 2"), "{t}");
+        assert!(t.contains("married"), "{t}"); // the skipped covariate is named
+        assert!(t.contains("before matching: 1 of 2"), "{t}");
+        assert!(t.contains("after matching: 1 of 2"), "{t}");
+        let r = balance(
+            &server,
+            serde_json::json!({"dataset": "m_balance", "threshold": 0.05}),
+        );
+        assert!(text(&r).contains("before matching: 2 of 2"), "{}", text(&r));
+        assert!(text(&r).contains("after matching: 1 of 2"), "{}", text(&r));
+    }
+
+    /// Any other dataset is refused with the table to pass.
+    #[test]
+    fn viz_balance_refuses_other_datasets() {
+        let other = df!("treat" => [0, 1], "age" => [20.0, 31.0]).unwrap();
+        let server = server_with(vec![("lalonde_matched", other)]);
+        let r = balance(&server, serde_json::json!({"dataset": "lalonde_matched"}));
+        assert_eq!(r.is_error, Some(true), "{}", text(&r));
+        assert!(text(&r).contains("propensity_matching"), "{}", text(&r));
+        assert!(text(&r).contains("_balance"), "{}", text(&r));
+        let r = balance(&server, serde_json::json!({"dataset": "nosuch"}));
+        assert_eq!(r.is_error, Some(true), "{}", text(&r));
+    }
+
+    /// A threshold that is not finite and positive is refused.
+    #[test]
+    fn viz_balance_refuses_a_bad_threshold() {
+        let server = server_with(vec![("m_balance", balance_frame())]);
+        for t in [0.0, -0.1] {
+            let r = balance(
+                &server,
+                serde_json::json!({"dataset": "m_balance", "threshold": t}),
+            );
+            assert_eq!(r.is_error, Some(true), "{t}: {}", text(&r));
+            assert!(text(&r).contains("threshold"), "{}", text(&r));
+        }
+    }
+
+    /// Scatter, line and box plots of a balance table point to viz_balance.
+    #[test]
+    fn plots_of_a_balance_table_point_to_viz_balance() {
+        let server = server_with(vec![("m_balance", balance_frame())]);
+        let want = "viz_balance(dataset = 'm_balance')";
+        let calls = [
+            run(
+                Limits::off(),
+                server.viz_scatter(Parameters(
+                    serde_json::from_value(serde_json::json!(
+                    {"dataset": "m_balance", "x_column": "covariate", "y_column": "smd_after"}))
+                    .unwrap(),
+                )),
+            ),
+            run(
+                Limits::off(),
+                server.viz_line(Parameters(
+                    serde_json::from_value(serde_json::json!(
+                    {"dataset": "m_balance", "x_column": "covariate", "y_columns": ["smd_after"]}))
+                    .unwrap(),
+                )),
+            ),
+            run(
+                Limits::off(),
+                server.viz_boxplot(Parameters(
+                    serde_json::from_value(serde_json::json!(
+                    {"dataset": "m_balance", "columns": ["smd_before", "smd_after"]}))
+                    .unwrap(),
+                )),
+            ),
+        ];
+        for r in &calls {
+            assert_eq!(r.is_error, Some(true), "{}", text(r));
+            assert!(text(r).contains(want), "{}", text(r));
+        }
+    }
+
+    /// The tier1 chat does not offer viz_balance, so there the refusal names the call that
+    /// shows the balance table; naming viz_balance made the model repeat the refused call.
+    #[cfg(feature = "llm")]
+    #[test]
+    fn in_tier1_mode_plots_of_a_balance_table_point_to_head_dataset() {
+        let server = server_with(vec![("m_balance", balance_frame())])
+            .with_llm_tool_mode(crate::config::LlmToolMode::Tier1);
+        let r = run(
+            Limits::off(),
+            server.viz_boxplot(Parameters(
+                serde_json::from_value(serde_json::json!(
+                {"dataset": "m_balance", "columns": ["smd_before", "smd_after"]}))
+                .unwrap(),
+            )),
+        );
+        assert_eq!(r.is_error, Some(true), "{}", text(&r));
+        assert!(
+            text(&r).contains("head_dataset(dataset = 'm_balance', n = 3)"),
+            "{}",
+            text(&r)
+        );
+        assert!(!text(&r).contains("viz_balance("), "{}", text(&r));
     }
 
     /// A grouped boxplot of several columns is refused with the calls that work: one per
