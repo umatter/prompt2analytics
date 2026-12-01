@@ -1413,18 +1413,16 @@ impl AnalyticsServer {
             (replaced, balance_name)
         };
 
-        let mut output = result.to_string();
-        let diag_report = matching_diagnostics(&result);
-        output.push_str(&format_diagnostic_warnings(&diag_report));
-        crate::tools::common::append_notes(&mut output, None, &warnings);
+        // The saved datasets and the calls to run next come first: a later turn shows the
+        // model only the first 2,000 bytes of this reply.
         let added = if result.propensity_scores.is_some() {
             "distance, weights, subclass"
         } else {
             "weights, subclass"
         };
-        output.push_str(&format!(
-            "\nMatched sample saved as '{name}': {k} of {n} rows (units with positive weight, as MatchIt::match.data); added columns: {added}"
-        ));
+        let mut output = format!(
+            "Matched sample saved as '{name}': {k} of {n} rows (units with positive weight, as MatchIt::match.data); added columns: {added}"
+        );
         if replaced {
             output.push_str(&format!(" (replacing the existing dataset '{name}')"));
         }
@@ -1432,6 +1430,11 @@ impl AnalyticsServer {
         output.push_str(&balance_call_line(&balance_name));
         output.push('\n');
         output.push_str(&effect_call_line(&name, &request.treatment));
+        output.push_str("\n\n");
+        output.push_str(&result.to_string());
+        let diag_report = matching_diagnostics(&result);
+        output.push_str(&format_diagnostic_warnings(&diag_report));
+        crate::tools::common::append_notes(&mut output, None, &warnings);
         Ok(CallToolResult::success(vec![Content::text(output)]))
     }
 
@@ -3372,6 +3375,28 @@ mod tests {
         let map = rt.block_on(server.datasets.read());
         assert!(super::is_balance_table(&map["lalonde_matched_balance"]));
         assert!(!map.contains_key("lalonde_matched_balance_2"));
+    }
+
+    /// Later turns see only the first 2,000 bytes of an earlier tool result, so the saved
+    /// datasets and the calls to run next come first in the matching reply.
+    #[cfg(feature = "llm")]
+    #[test]
+    fn the_matching_reply_names_its_tables_and_next_calls_up_front() {
+        let (rt, server) = server_with(vec![("lalonde", lalonde())]);
+        let r = match_lalonde(&server, &rt);
+        let full = text(&r);
+        assert!(full.len() > 2_000, "{}", full.len());
+        let seen = crate::llm::truncate_tool_result(&full, 2_000);
+        for want in [
+            "Matched sample saved as 'lalonde_matched'",
+            "viz_balance(dataset = 'lalonde_matched_balance')",
+            "regression_ols(dataset = 'lalonde_matched'",
+        ] {
+            assert!(
+                seen.contains(want),
+                "{want} not in the first 2,000 bytes:\n{seen}"
+            );
+        }
     }
 
     /// A dataset that merely has the balance table's name is kept; the table goes next to it.
