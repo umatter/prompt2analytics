@@ -2,7 +2,7 @@
 
 Generated from the MCP tool router by `cargo run -p p2a-mcp --example generate_tool_docs`; do not edit by hand.
 
-Total tools: 273
+Total tools: 274
 
 ## Data (8 tools)
 
@@ -231,7 +231,7 @@ Total tools: 273
 
 | Tool | Description | R counterpart |
 |------|-------------|---------------|
-| `propensity_matching` | Match treated and control units as R's MatchIt::matchit: 'nearest' (default; PS by logit or probit glm, or Mahalanobis/Euclidean distance; m.order, ratio, caliper, replacement), optimal 'full' matching (optmatch::fullmatch; refused above 1e7 treated-control pairs, optmatch's default maximum problem size), 'cem' (Sturges bins; one-sided strata are left unmatched with a warning) or 'subclass'. Text covariates are expanded into level indicators as MatchIt does. Returns the summary.matchit balance tables before and after matching (standardized mean differences, variance ratios, eCDF mean and max), sample sizes and effective sample sizes, and registers the matched sample (MatchIt::match.data: distance, weights, subclass) under output_name for weighted outcome analyses: estimate the effect with regression_ols on it with weights = 'weights', as MatchIt recommends. Options the chosen method does not use are ignored with a warning, as MatchIt. For direct effect estimation by reweighting, use treatment_ipw. | MatchIt::matchit() |
+| `propensity_matching` | Match treated and control units as R's MatchIt::matchit: 'nearest' (default; PS by logit or probit glm, or Mahalanobis/Euclidean distance; m.order, ratio, caliper, replacement), optimal 'full' matching (optmatch::fullmatch; refused above 1e7 treated-control pairs, optmatch's default maximum problem size), 'cem' (Sturges bins; one-sided strata are left unmatched with a warning) or 'subclass'. Text covariates are expanded into level indicators as MatchIt does. Returns the summary.matchit balance tables before and after matching (standardized mean differences, variance ratios, eCDF mean and max), sample sizes and effective sample sizes, and registers the matched sample (MatchIt::match.data: distance, weights, subclass) under output_name for weighted outcome analyses: estimate the effect with regression_ols on it with weights = 'weights', as MatchIt recommends. The balance table is also saved, as '<output_name>_balance', which viz_balance plots. Options the chosen method does not use are ignored with a warning, as MatchIt. For direct effect estimation by reweighting, use treatment_ipw. | MatchIt::matchit() |
 
 ## Treatment (14 tools)
 
@@ -373,12 +373,13 @@ Total tools: 273
 | `ml_svm` | Linear-kernel SVM for two classes: LIBSVM's C-SVC solver with a linear kernel on the raw columns, as e1071::svm(kernel = 'linear', type = 'C-classification', scale = FALSE); the two target values must be whole numbers, and the larger is the positive class. Rows with a missing value in the target or a feature are dropped (as e1071::svm's formula interface) and the count is reported. Returns the weights, bias, support-vector count, convergence and a JSON block with the first 20 predicted labels in the target's own labels. With output_column, writes each row's predicted label (null for dropped rows). | e1071::svm(kernel = "linear") |
 | `ml_tsne` | Run t-SNE (t-distributed Stochastic Neighbor Embedding) for visualizing high-dimensional data in 2D or 3D. Preserves local structure while revealing clusters. Follows Rtsne's defaults with the exact gradient (Rtsne theta = 0): exaggeration 12 for 250 iterations, momentum 0.5 then 0.8, eta (learning_rate) 200, a random N(0, 1e-4) start from the seed; the columns are used as given (no initial PCA, no normalisation). Returns the final KL divergence and the first 5 embedded points (no per-row output). Seed: seed, else set_seed, else 42. | Rtsne::Rtsne() |
 
-## Visualization (13 tools)
+## Visualization (14 tools)
 
 *Histograms, scatter plots, heatmaps, interactive charts*
 
 | Tool | Description | R counterpart |
 |------|-------------|---------------|
+| `viz_balance` | Plot covariate balance after propensity_matching as a love plot (cobalt::love.plot): one row per covariate, its standardized mean difference before matching (hollow) and after (filled), with dashed lines at plus and minus the threshold (default 0.1). Pass the balance table matching saved (named in its reply, '<matched sample>_balance'). Covariates with a missing difference are left out and named. | cobalt::love.plot() |
 | `viz_boxplot` | Box plots of one or more numeric columns, or of one column split by group_column (one box per group, as R's boxplot(y ~ group)), with Tukey hinges and whiskers to the most extreme values within 1.5 IQR, as R's boxplot.stats; values beyond them are listed as outliers (at most 20 per column, then the count of the rest). Missing values are left out and counted per column; ±Inf count as values and are listed as outliers but not drawn. Returns a PNG image and the statistics with n per column. | boxplot() |
 | `viz_coefficient` | Generate a coefficient plot showing regression coefficients with confidence intervals (error bars). After regression_ols, pass the coefficient table it saved (named in its reply) as the dataset; the column arguments default to that table's columns. Shows vertical zero line for reference. Rows with a missing value in a plotted column are left out and counted. | coefplot::coefplot() |
 | `viz_dendrogram` | Draw a dendrogram (tree diagram) of a hierarchical clustering from its linkage matrix in scipy's format: one row [cluster1, cluster2, height, size] per merge, in merge order; a matrix with r rows has r + 1 samples. Cluster ids are 0-based: 0..n-1 are the samples and row i creates cluster n + i; size is the number of samples in the new cluster. ml_hierarchical prints its merge history in this format. For R's hclust() use row i = [m(merge[i, 1]), m(merge[i, 2]), height[i], size] with m(-j) = j - 1 and m(k) = n + k - 1. Malformed rows are refused. | plot(hclust()) |

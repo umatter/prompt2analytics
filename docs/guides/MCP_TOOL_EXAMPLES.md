@@ -1,6 +1,6 @@
 # MCP Tool Usage Examples
 
-Chat-shorthand examples for many of the server's 273 tools
+Chat-shorthand examples for many of the server's 274 tools
 ([docs/mcp/tools-reference.md](../mcp/tools-reference.md) lists all of them, with descriptions generated from the
 tool router). A line `/tool key:value ...` is what you type in the web app's chat box: typing `/` autocompletes a
 tool name, and the message, with the tool and its arguments, goes to the model, which calls the tool. Lists are
@@ -1631,6 +1631,15 @@ Any other table with one row per coefficient names its columns:
 
 ```
 /viz_coefficient dataset:results name_column:term estimate_column:estimate ci_lower_column:ci_low ci_upper_column:ci_high
+```
+
+### viz_balance
+Love plot of covariate balance. After `propensity_matching`, pass the balance table it saved next to the
+matched sample (`<matched sample>_balance`, named in its reply); `threshold` moves the dashed lines
+(default 0.1):
+
+```
+/viz_balance dataset:lalonde_matched_balance
 ```
 
 ### viz_irf

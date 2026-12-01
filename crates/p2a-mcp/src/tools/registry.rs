@@ -416,6 +416,7 @@ pub static CATEGORY_TABLE: &[(&str, ToolCategory, &[&str], Option<&str>)] = &[
     ("ts_vecm", C::TimeSeries, &["ts_var", "ts_varma"], Some("urca::ca.jo()")),
     ("upload_dataset", C::Data, &["load_dataset", "create_dataset"], None),
     ("verify_cleaning", C::Cleaning, &["preview_cleaning"], None),
+    ("viz_balance", C::Visualization, &["propensity_matching"], Some("cobalt::love.plot()")),
     ("viz_boxplot", C::Visualization, &["stats_fivenum", "viz_histogram"], Some("boxplot()")),
     ("viz_coefficient", C::Visualization, &["regression_ols"], Some("coefplot::coefplot()")),
     ("viz_dendrogram", C::Visualization, &["ml_hierarchical", "ml_cutree"], Some("plot(hclust())")),

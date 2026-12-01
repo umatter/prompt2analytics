@@ -11,7 +11,7 @@
 
 A comprehensive analytics toolkit exposing econometrics, machine learning, and visualization capabilities through multiple interfaces:
 - **CLI (`p2a`)**: Direct command-line execution for scripted workflows
-- **MCP Server**: Model Context Protocol integration for AI assistants (273 tools)
+- **MCP Server**: Model Context Protocol integration for AI assistants (274 tools)
 - **Dioxus App**: Cross-platform frontend (web, desktop) with LLM-powered natural language analysis
 
 **🌐 Live demo (bring your own key):** [p2a.qamelab.org](https://p2a.qamelab.org) — the hosted web app. You supply your own LLM API key in the browser; it is never stored server-side. This is a small **demo deployment**: it runs on a modest single instance (limited performance) and accepts uploaded files of up to about 1.5 MB (larger ones are refused with HTTP 413), so expect slower responses and use small datasets. Each tool call stops after 60 seconds, each session holds up to about 200 MB of data and runs one request at a time, and other large or costly requests are refused with a message that names the limit and what to make smaller. For full performance and large data, run the desktop app or self-host the backend container `ghcr.io/umatter/prompt2analytics/backend` (see [docs/guides/DEPLOYMENT.md](docs/guides/DEPLOYMENT.md)).
@@ -422,7 +422,7 @@ p2a script run analysis.sh
 
 ### MCP Server
 
-The MCP server exposes 273 analytics tools via the Model Context Protocol. Configure it in your MCP client (e.g., Claude Desktop):
+The MCP server exposes 274 analytics tools via the Model Context Protocol. Configure it in your MCP client (e.g., Claude Desktop):
 
 ```json
 {
@@ -496,7 +496,7 @@ prompt2analytics/
 │   │   ├── linalg/        # Matrix operations (via faer)
 │   │   └── traits/        # LinearEstimator trait
 │   ├── p2a-cli/           # CLI binary (`p2a`)
-│   ├── p2a-mcp/           # MCP server (273 tools)
+│   ├── p2a-mcp/           # MCP server (274 tools)
 │   │   └── db/            # SurrealDB persistence layer
 │   └── p2a-dioxus/        # Cross-platform Dioxus app
 │       ├── api/           # HTTP client and SSE streaming
@@ -516,7 +516,7 @@ prompt2analytics/
 ## MCP Tools
 
 <!-- BEGIN GENERATED: MCP tool table (cargo run -p p2a-mcp --example generate_tool_docs; do not edit by hand) -->
-The server registers 273 tools in a default build (266 without the `database` feature, which CI's feature set leaves out). [docs/mcp/tools-reference.md](docs/mcp/tools-reference.md) describes each one and names its R equivalent.
+The server registers 274 tools in a default build (267 without the `database` feature, which CI's feature set leaves out). [docs/mcp/tools-reference.md](docs/mcp/tools-reference.md) describes each one and names its R equivalent.
 
 | Category | Tools | Names |
 |---|---|---|
@@ -538,10 +538,10 @@ The server registers 273 tools in a default build (266 without the `database` fe
 | Spatial | 10 | `moran_test`, `sar_model`, `sar_probit_model`, `sem_model`, `sem_probit_model`, `spatial_lm_tests_tool`, `spatial_neighbors`, `spatial_panel_gmm`, `spatial_panel_ml`, `sphet_model` |
 | Survival | 5 | `aft`, `competing_risks`, `cox_ph`, `kaplan_meier`, `log_rank` |
 | MachineLearning | 18 | `ml_bart_causal`, `ml_c50`, `ml_causal_forest`, `ml_cluster_validity`, `ml_cmdscale`, `ml_ctree`, `ml_cubist`, `ml_cutree`, `ml_dbscan`, `ml_hierarchical`, `ml_kmeans`, `ml_mboost`, `ml_pca`, `ml_ppr`, `ml_random_forest`, `ml_shap_values`, `ml_svm`, `ml_tsne` |
-| Visualization | 13 | `viz_boxplot`, `viz_coefficient`, `viz_dendrogram`, `viz_event_study`, `viz_heatmap`, `viz_histogram`, `viz_histogram_interactive`, `viz_irf`, `viz_line`, `viz_line_interactive`, `viz_residual_diagnostics`, `viz_scatter`, `viz_scatter_interactive` |
+| Visualization | 14 | `viz_balance`, `viz_boxplot`, `viz_coefficient`, `viz_dendrogram`, `viz_event_study`, `viz_heatmap`, `viz_histogram`, `viz_histogram_interactive`, `viz_irf`, `viz_line`, `viz_line_interactive`, `viz_residual_diagnostics`, `viz_scatter`, `viz_scatter_interactive` |
 | Database | 7 | `db_duckdb_query`, `db_duckdb_schema`, `db_duckdb_tables`, `db_query_file`, `db_sqlite_query`, `db_sqlite_schema`, `db_sqlite_tables` |
 | Utility | 10 | `export_session`, `generate_random_data`, `generate_report`, `get_seed`, `import_session`, `list_tool_categories`, `search_tools`, `server_stats`, `set_seed`, `tool_info` |
-| **Total** | **273** | |
+| **Total** | **274** | |
 <!-- END GENERATED: MCP tool table -->
 
 [docs/mcp/tools-reference.md](docs/mcp/tools-reference.md) describes every tool, and

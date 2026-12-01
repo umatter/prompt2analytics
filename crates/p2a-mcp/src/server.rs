@@ -1031,6 +1031,7 @@ impl AnalyticsServer {
         dispatch!("viz_line_interactive" => LineInteractiveRequest => viz_line_interactive);
         dispatch!("viz_event_study" => EventStudyRequest => viz_event_study);
         dispatch!("viz_coefficient" => CoefficientPlotRequest => viz_coefficient);
+        dispatch!("viz_balance" => BalancePlotRequest => viz_balance);
         dispatch!("viz_irf" => IrfPlotRequest => viz_irf);
         dispatch!("viz_residual_diagnostics" => ResidualDiagnosticsRequest => viz_residual_diagnostics);
         dispatch!("viz_dendrogram" => DendrogramRequest => viz_dendrogram);
