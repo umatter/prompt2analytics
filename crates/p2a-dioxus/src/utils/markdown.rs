@@ -129,7 +129,8 @@ pub fn render_answer(text: &str, viewer: Option<crate::exhibit::ExhibitViewer>) 
 
 /// Render markdown text to RSX elements with proper styling
 pub fn render_markdown(text: &str) -> Element {
-    let parser = Parser::new_ext(text, markdown_options());
+    let text = escape_amount_dollars(text);
+    let parser = Parser::new_ext(&text, markdown_options());
     let events: Vec<Event> = parser.collect();
 
     let elements = render_events(&events);
@@ -138,6 +139,40 @@ pub fn render_markdown(text: &str) -> Element {
         div { class: "prose prose-sm max-w-none dark:prose-invert",
             {elements.into_iter()}
         }
+    }
+}
+
+/// `text` with each dollar sign escaped that opens inline math only because pulldown-cmark
+/// paired it with an amount's dollar. Pandoc's rule tells math from money: a closing `$` is never
+/// followed by a digit, so in "**$894** and **$1,345**" neither dollar is math. Each pair that
+/// breaks the rule has its opening `$` escaped, and the text is parsed again until none does;
+/// every pass escapes at least one dollar, so the loop ends.
+fn escape_amount_dollars(text: &str) -> std::borrow::Cow<'_, str> {
+    let mut text = std::borrow::Cow::Borrowed(text);
+    loop {
+        let openers: Vec<usize> = Parser::new_ext(&text, markdown_options())
+            .into_offset_iter()
+            .filter_map(|(event, range)| match event {
+                Event::InlineMath(_)
+                    if text[range.end..].starts_with(|c: char| c.is_ascii_digit()) =>
+                {
+                    Some(range.start)
+                }
+                _ => None,
+            })
+            .collect();
+        if openers.is_empty() {
+            return text;
+        }
+        let mut escaped = String::with_capacity(text.len() + openers.len());
+        let mut last = 0;
+        for at in openers {
+            escaped.push_str(&text[last..at]);
+            escaped.push('\\');
+            last = at;
+        }
+        escaped.push_str(&text[last..]);
+        text = std::borrow::Cow::Owned(escaped);
     }
 }
 
@@ -1010,6 +1045,26 @@ mod render_tests {
             "{out}"
         );
         assert!(out.contains("<p><code>$$R^2 = 0.71$$</code></p>"), "{out}");
+    }
+
+    /// Two amounts in one paragraph were read as inline math: everything between `$894` and
+    /// `$1,345` showed as TeX source in a code span, and the bold around each amount broke.
+    #[test]
+    fn test_render_markdown_keeps_dollar_amounts_as_text() {
+        let out = structure(
+            "The ATT of **$894 (p = 0.22)** rests on it; the adjusted **$1,345 (p = 0.074)** holds.",
+        );
+        assert!(!out.contains("<code>"), "{out}");
+        assert!(out.contains("<strong>$894 (p = 0.22)</strong>"), "{out}");
+        assert!(out.contains("<strong>$1,345 (p = 0.074)</strong>"), "{out}");
+    }
+
+    /// Math next to amounts still renders as math.
+    #[test]
+    fn test_render_markdown_keeps_math_next_to_dollar_amounts() {
+        let out = structure("Fit $\\beta = 0.4$ at a cost of $5 and $10.");
+        assert!(out.contains("<code>$\\beta = 0.4$</code>"), "{out}");
+        assert!(out.contains("at a cost of $5 and $10."), "{out}");
     }
 
     /// Image alt text dropped InlineMath and DisplayMath, so `![$x$](...)` read `[image: ]`.
