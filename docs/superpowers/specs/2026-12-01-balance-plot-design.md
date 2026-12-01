@@ -44,7 +44,7 @@ the matching reply's existing numbers; changing the tier1 tool list or prompt.
    `viz_balance(dataset = '<saved name>')`, before the existing effect-call line. A test
    parses the suggested call into the new request struct.
 3. **`viz_balance` tool** (viz handlers). Request: `dataset` (required), `threshold`
-   (default 0.1, finite and > 0), `title`, `width`, `height` as the other static viz tools;
+   (default 0.1, finite and > 0) and `title`, as `viz_coefficient`;
    `#[serde(deny_unknown_fields)]`. Refuses a dataset that is not a balance table, naming
    `propensity_matching`. Draws a static PNG: one row per covariate in table order, a dot for
    before (hollow) and after (filled) at the signed SMD, a vertical line at 0 and dashed lines
