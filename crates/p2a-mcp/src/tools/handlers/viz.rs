@@ -219,14 +219,28 @@ fn text_axis_error(df: &DataFrame, name: &str) -> String {
 
 /// The refusal of a scatter, line or box plot of a saved coefficient or balance table, which
 /// none of them shows as the plot it stands for; a boxplot of one value per row looks like a
-/// result. `None` for any other dataset.
-fn saved_table_refusal(ds: &p2a_core::Dataset, dataset: &str, tool: &str) -> Option<String> {
+/// result. A balance table points to viz_balance, or, when the chat does not offer it
+/// (`balance_plot` false), to the call that shows the table. `None` for any other dataset.
+fn saved_table_refusal(
+    ds: &p2a_core::Dataset,
+    dataset: &str,
+    tool: &str,
+    balance_plot: bool,
+) -> Option<String> {
     if is_coefficient_table(ds) {
         Some(format!(
             "Dataset '{dataset}' is a saved coefficient table (one row per term), which {tool} \
              cannot show as a coefficient plot. Do not repeat this call: plot it with \
              viz_coefficient(dataset = '{dataset}'), which draws each term's estimate with its \
              95% confidence interval."
+        ))
+    } else if is_balance_table(ds) && !balance_plot {
+        let rows = ds.df().height();
+        Some(format!(
+            "Dataset '{dataset}' is a saved balance table (one row per covariate), which {tool} \
+             cannot show as a balance plot. Do not repeat this call: show the table with \
+             head_dataset(dataset = '{dataset}', n = {rows}) and report each covariate's \
+             standardized mean difference before (smd_before) and after (smd_after) matching."
         ))
     } else if is_balance_table(ds) {
         Some(format!(
@@ -633,8 +647,13 @@ impl AnalyticsServer {
         ) {
             Ok(p) => p,
             Err(e) => {
-                let msg =
-                    saved_table_refusal(&dataset, &request.dataset, "viz_scatter").unwrap_or(e);
+                let msg = saved_table_refusal(
+                    &dataset,
+                    &request.dataset,
+                    "viz_scatter",
+                    self.chat_offers("viz_balance"),
+                )
+                .unwrap_or(e);
                 return Ok(CallToolResult::error(vec![Content::text(msg)]));
             }
         };
@@ -735,8 +754,13 @@ impl AnalyticsServer {
             ) {
                 Ok(p) => p,
                 Err(e) => {
-                    let msg =
-                        saved_table_refusal(&dataset, &request.dataset, "viz_line").unwrap_or(e);
+                    let msg = saved_table_refusal(
+                        &dataset,
+                        &request.dataset,
+                        "viz_line",
+                        self.chat_offers("viz_balance"),
+                    )
+                    .unwrap_or(e);
                     return Ok(CallToolResult::error(vec![Content::text(msg)]));
                 }
             };
@@ -875,7 +899,12 @@ impl AnalyticsServer {
             }
         };
 
-        if let Some(msg) = saved_table_refusal(&dataset, &request.dataset, "viz_boxplot") {
+        if let Some(msg) = saved_table_refusal(
+            &dataset,
+            &request.dataset,
+            "viz_boxplot",
+            self.chat_offers("viz_balance"),
+        ) {
             return Ok(CallToolResult::error(vec![Content::text(msg)]));
         }
         let df = dataset.df();
@@ -2649,6 +2678,30 @@ mod tests {
             assert_eq!(r.is_error, Some(true), "{}", text(r));
             assert!(text(r).contains(want), "{}", text(r));
         }
+    }
+
+    /// The tier1 chat does not offer viz_balance, so there the refusal names the call that
+    /// shows the balance table; naming viz_balance made the model repeat the refused call.
+    #[cfg(feature = "llm")]
+    #[test]
+    fn in_tier1_mode_plots_of_a_balance_table_point_to_head_dataset() {
+        let server = server_with(vec![("m_balance", balance_frame())])
+            .with_llm_tool_mode(crate::config::LlmToolMode::Tier1);
+        let r = run(
+            Limits::off(),
+            server.viz_boxplot(Parameters(
+                serde_json::from_value(serde_json::json!(
+                {"dataset": "m_balance", "columns": ["smd_before", "smd_after"]}))
+                .unwrap(),
+            )),
+        );
+        assert_eq!(r.is_error, Some(true), "{}", text(&r));
+        assert!(
+            text(&r).contains("head_dataset(dataset = 'm_balance', n = 3)"),
+            "{}",
+            text(&r)
+        );
+        assert!(!text(&r).contains("viz_balance("), "{}", text(&r));
     }
 
     /// A grouped boxplot of several columns is refused with the calls that work: one per

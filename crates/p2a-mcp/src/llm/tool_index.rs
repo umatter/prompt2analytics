@@ -374,7 +374,7 @@ mod tests {
     /// The plot the matching reply names is a core tool.
     #[test]
     fn the_balance_reply_names_a_core_tool() {
-        let line = crate::tools::handlers::causal::balance_call_line("m_balance");
+        let line = crate::tools::handlers::causal::balance_call_line("m_balance", 3, true);
         let named: Vec<&str> = registry()
             .iter()
             .map(|t| t.name.as_str())

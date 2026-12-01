@@ -650,6 +650,19 @@ impl AnalyticsServer {
         self.llm_tool_mode
     }
 
+    /// Whether the chat model can call `tool`: any tool in index mode (`p2a_run` runs every
+    /// tool), only the `TIER1_TOOLS` in tier1 mode. A reply naming the call to run next names
+    /// one the model can make.
+    pub fn chat_offers(&self, tool: &str) -> bool {
+        match self.llm_tool_mode {
+            crate::config::LlmToolMode::Index => true,
+            #[cfg(feature = "llm")]
+            crate::config::LlmToolMode::Tier1 => crate::llm::TIER1_TOOLS.contains(&tool),
+            #[cfg(not(feature = "llm"))]
+            crate::config::LlmToolMode::Tier1 => true,
+        }
+    }
+
     /// Audit this server's MCP tool calls (the stdio transport) to `logger`:
     /// one entry per call with origin and session id `stdio`.
     pub fn with_audit_logger(mut self, logger: Arc<crate::audit::AuditLogger>) -> Self {

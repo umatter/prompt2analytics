@@ -375,13 +375,22 @@ pub(crate) fn balance_table(result: &MatchResult) -> Result<p2a_core::Dataset, S
     Ok(p2a_core::Dataset::new(df))
 }
 
-/// The matching reply's line naming the call that plots the saved balance table.
-pub(crate) fn balance_call_line(table: &str) -> String {
-    format!(
-        "Balance table saved as '{table}'. To show the balance as a plot, run \
-         viz_balance(dataset = '{table}'), which draws each covariate's standardized mean \
-         difference before and after matching."
-    )
+/// The matching reply's line naming the call that plots the saved balance table, or, when
+/// the chat does not offer viz_balance (`plot` false), the call that shows its `rows` rows.
+pub(crate) fn balance_call_line(table: &str, rows: usize, plot: bool) -> String {
+    if plot {
+        format!(
+            "Balance table saved as '{table}'. To show the balance as a plot, run \
+             viz_balance(dataset = '{table}'), which draws each covariate's standardized mean \
+             difference before and after matching."
+        )
+    } else {
+        format!(
+            "Balance table saved as '{table}'. To show the balance, run \
+             head_dataset(dataset = '{table}', n = {rows}): each covariate's standardized mean \
+             difference before (smd_before) and after (smd_after) matching."
+        )
+    }
 }
 
 /// The matching reply's last line: the call that estimates the effect on the matched sample.
@@ -1399,6 +1408,7 @@ impl AnalyticsServer {
         drop(datasets);
         let k = sample.df().height();
         let balance = tool_try!(balance_table(&result));
+        let balance_rows = balance.df().height();
         // Another dataset under the output name is replaced; the reply says so. The balance
         // table replaces only an earlier balance table of its name.
         let (replaced, balance_name) = {
@@ -1427,7 +1437,11 @@ impl AnalyticsServer {
             output.push_str(&format!(" (replacing the existing dataset '{name}')"));
         }
         output.push('\n');
-        output.push_str(&balance_call_line(&balance_name));
+        output.push_str(&balance_call_line(
+            &balance_name,
+            balance_rows,
+            self.chat_offers("viz_balance"),
+        ));
         output.push('\n');
         output.push_str(&effect_call_line(&name, &request.treatment));
         output.push_str("\n\n");
@@ -3246,7 +3260,7 @@ mod tests {
     /// The balance line names a call viz_balance accepts.
     #[test]
     fn the_matching_reply_names_a_viz_balance_call() {
-        let line = super::balance_call_line("lalonde_matched_balance");
+        let line = super::balance_call_line("lalonde_matched_balance", 9, true);
         let start = line.find("viz_balance(").expect(&line) + "viz_balance(".len();
         let inner = &line[start..start + line[start..].find(')').expect(&line)];
         let mut args = serde_json::Map::new();
@@ -3375,6 +3389,23 @@ mod tests {
         let map = rt.block_on(server.datasets.read());
         assert!(super::is_balance_table(&map["lalonde_matched_balance"]));
         assert!(!map.contains_key("lalonde_matched_balance_2"));
+    }
+
+    /// The tier1 chat does not offer viz_balance, so there the reply names the call that shows
+    /// the balance table instead of one the model cannot make.
+    #[cfg(feature = "llm")]
+    #[test]
+    fn in_tier1_mode_the_matching_reply_shows_the_balance_table() {
+        let (rt, server) = server_with(vec![("lalonde", lalonde())]);
+        let server = server.with_llm_tool_mode(crate::config::LlmToolMode::Tier1);
+        let r = match_lalonde(&server, &rt);
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        let rows = rt.block_on(server.datasets.read())["lalonde_matched_balance"]
+            .df()
+            .height();
+        let want = format!("head_dataset(dataset = 'lalonde_matched_balance', n = {rows})");
+        assert!(text(&r).contains(&want), "{}", text(&r));
+        assert!(!text(&r).contains("viz_balance("), "{}", text(&r));
     }
 
     /// Later turns see only the first 2,000 bytes of an earlier tool result, so the saved
