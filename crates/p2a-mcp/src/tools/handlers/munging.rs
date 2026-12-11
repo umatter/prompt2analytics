@@ -3556,6 +3556,48 @@ mod tests {
         }
     }
 
+    /// A mean per group, the call a chat makes for "which firms invested the most on average".
+    /// Polars computes it on its streaming engine (one or two plain key columns; only sum, mean,
+    /// min, max, first or last; 15 rows or more in a debug build of polars, 1,000 in a release
+    /// build), which blocks on a runtime of its own: tokio refuses that on the thread that runs
+    /// the tool inside the server's runtime.
+    #[test]
+    fn munge_group_by_computes_plain_aggregates_inside_the_servers_runtime() {
+        // halves, so that every partial sum is exact in whatever order the engine adds them
+        let n = 1_200usize;
+        let server = server_with(vec![(
+            "panel",
+            df!(
+                "firm" => (0..n).map(|i| ((i + 2) % 3) as i64).collect::<Vec<_>>(),
+                "inv" => (0..n).map(|i| i as f64 * 0.5).collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        )]);
+        let r = run(
+            Limits::off(),
+            server.munge_group_by(Parameters(GroupByRequest {
+                dataset: "panel".into(),
+                by: vec!["firm".into()],
+                aggs: vec![
+                    vec!["inv".into(), "mean".into()],
+                    vec!["inv".into(), "sum".into()],
+                ],
+                result_name: None,
+            })),
+        );
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        let datasets = server.datasets.blocking_read();
+        let grouped = datasets["panel_grouped"].df();
+        // firm f holds the rows i with (i + 2) % 3 == f: 400 rows each
+        let expected = df!(
+            "firm" => [0i64, 1, 2],
+            "inv_mean" => [299.75, 300.25, 299.25],
+            "inv_sum" => [119_900.0, 120_100.0, 119_700.0],
+        )
+        .unwrap();
+        assert!(grouped.equals(&expected), "{grouped}");
+    }
+
     #[test]
     fn munge_filter_in_and_not_in_take_a_list_of_values() {
         let df = df!("c" => ["ok", "slow", "good service, thanks", "fine", "ok"]).unwrap();
