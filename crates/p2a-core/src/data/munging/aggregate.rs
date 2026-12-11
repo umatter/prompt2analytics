@@ -189,19 +189,40 @@ pub fn group_by(dataset: &Dataset, by: &[&str], aggs: &[AggSpec]) -> MungeResult
 
     // Execute groupby; rows sorted by the keys, missing last (as dplyr::summarise)
     let sort_by: Vec<PlSmallStr> = by.iter().map(|c| PlSmallStr::from(*c)).collect();
-    let result = lazy
-        .group_by(by_exprs)
-        .agg(agg_exprs)
-        .sort(
-            sort_by,
-            SortMultipleOptions::default()
-                .with_nulls_last(true)
-                .with_maintain_order(true),
-        )
-        .collect()
-        .map_err(|e| MungeError::AggregationError(e.to_string()))?;
+    let plan = lazy.group_by(by_exprs).agg(agg_exprs).sort(
+        sort_by,
+        SortMultipleOptions::default()
+            .with_nulls_last(true)
+            .with_maintain_order(true),
+    );
+    let result =
+        collect_on_a_plain_thread(plan).map_err(|e| MungeError::AggregationError(e.to_string()))?;
 
     Ok(Dataset::new(result))
+}
+
+/// Collects `plan` on a thread of its own.
+///
+/// Polars computes a group-by with one or two plain key columns and only sum, mean, min, max,
+/// first or last aggregates on its streaming engine (from 1,000 rows on; from 15 in a debug
+/// build of polars), and that engine blocks on a tokio runtime polars keeps for itself. tokio
+/// panics when a thread that is already inside a runtime blocks on another ("Cannot start a
+/// runtime from within a runtime"), and the MCP server runs every tool inside one. A new thread
+/// is inside none, whoever the caller is; a panic in the plan is the caller's panic.
+fn collect_on_a_plain_thread(plan: LazyFrame) -> PolarsResult<DataFrame> {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("p2a-group-by".to_string())
+            .spawn_scoped(scope, || plan.collect())
+            .map_err(|e| {
+                PolarsError::ComputeError(
+                    format!("could not start the aggregation thread: {e}").into(),
+                )
+            })?;
+        worker
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
 
 /// Compute value counts for a column.
@@ -510,6 +531,64 @@ mod tests {
         assert!(result.df().column("revenue_mean").is_ok());
         assert!(result.df().column("revenue_min").is_ok());
         assert!(result.df().column("revenue_max").is_ok());
+    }
+
+    /// Rows enough for polars to compute a group-by with plain keys and plain aggregates on its
+    /// streaming engine (15 in a debug build of polars, 1,000 in a release build), with halves as
+    /// values so that every partial sum is exact in whatever order the engine adds them.
+    fn make_streaming_sized_data() -> Dataset {
+        let n = 1_200usize;
+        let df = df! {
+            "firm" => (0..n).map(|i| ((i + 2) % 3) as i64).collect::<Vec<_>>(),
+            "inv" => (0..n).map(|i| i as f64 * 0.5).collect::<Vec<_>>(),
+        }
+        .unwrap();
+        Dataset::new(df)
+    }
+
+    /// A caller that is itself inside a tokio runtime (the MCP server runs every tool there)
+    /// gets the table: polars' streaming engine blocks on a runtime of its own, which tokio
+    /// refuses on a thread that is already inside one.
+    #[test]
+    fn test_group_by_inside_a_tokio_runtime() {
+        let data = make_streaming_sized_data();
+        let aggs = [
+            AggSpec::new("inv", AggFn::Mean),
+            AggSpec::new("inv", AggFn::Sum),
+        ];
+        // firm f holds the rows i with (i + 2) % 3 == f: 400 rows each
+        let expected = df! {
+            "firm" => [0i64, 1, 2],
+            "inv_mean" => [299.75, 300.25, 299.25],
+            "inv_sum" => [119_900.0, 120_100.0, 119_700.0],
+        }
+        .unwrap();
+
+        let outside = group_by(&data, &["firm"], &aggs).unwrap();
+        assert!(outside.df().equals(&expected), "{}", outside.df());
+
+        // inside `block_on`, as the HTTP server's governor runs a tool
+        let current = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let inside = current
+            .block_on(async { group_by(&data, &["firm"], &aggs) })
+            .unwrap();
+        assert!(inside.df().equals(&expected), "{}", inside.df());
+
+        // on a worker thread, as the stdio server runs a tool
+        let workers = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let on_worker = workers
+            .block_on(async move {
+                tokio::spawn(async move { group_by(&data, &["firm"], &aggs) })
+                    .await
+                    .unwrap()
+            })
+            .unwrap();
+        assert!(on_worker.df().equals(&expected), "{}", on_worker.df());
     }
 
     #[test]
