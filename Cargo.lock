@@ -6867,7 +6867,7 @@ dependencies = [
 
 [[package]]
 name = "p2a-chat"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6886,7 +6886,7 @@ dependencies = [
 
 [[package]]
 name = "p2a-cli"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -6915,7 +6915,7 @@ dependencies = [
 
 [[package]]
 name = "p2a-core"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "anyhow",
  "approx",
@@ -6961,7 +6961,7 @@ dependencies = [
 
 [[package]]
 name = "p2a-dioxus"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -6993,7 +6993,7 @@ dependencies = [
 
 [[package]]
 name = "p2a-mcp"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -7034,11 +7034,11 @@ dependencies = [
 
 [[package]]
 name = "p2a-text"
-version = "0.8.3"
+version = "0.8.4"
 
 [[package]]
 name = "p2a-validation"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "serde",
  "serde_json",
