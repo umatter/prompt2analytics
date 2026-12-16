@@ -68,7 +68,7 @@ jobs:
           restore-keys: ${{ runner.os }}-wasm-cargo-
 
       - name: Setup Node (Tailwind CSS)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
@@ -88,7 +88,7 @@ jobs:
         # Pinned to a released tag (not the mutable @main branch) so a change to
         # that branch cannot run unreviewed in this pages:write / id-token:write
         # deploy pipeline.
-        uses: cargo-bins/cargo-binstall@5885714d0a40a14b2535c6ffc051fd8e49aa9665 # v1.27.0
+        uses: cargo-bins/cargo-binstall@4d49f1d1ac88532b821c23d8f99c7ead3753d536 # v1.29.0
 
       - name: Install Dioxus CLI (prebuilt)
         run: cargo binstall dioxus-cli@0.7.3 --no-confirm
