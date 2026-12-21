@@ -68,7 +68,7 @@ jobs:
           restore-keys: ${{ runner.os }}-wasm-cargo-
 
       - name: Setup Node (Tailwind CSS)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
@@ -88,7 +88,7 @@ jobs:
         # Pinned to a released tag (not the mutable @main branch) so a change to
         # that branch cannot run unreviewed in this pages:write / id-token:write
         # deploy pipeline.
-        uses: cargo-bins/cargo-binstall@5885714d0a40a14b2535c6ffc051fd8e49aa9665 # v1.27.0
+        uses: cargo-bins/cargo-binstall@61bf47cba4e290bf1ba43faad383b29f44f7e5c6 # v1.30.0
 
       - name: Install Dioxus CLI (prebuilt)
         run: cargo binstall dioxus-cli@0.7.3 --no-confirm
@@ -144,7 +144,7 @@ jobs:
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ env.PAGES_DIR }}
 
